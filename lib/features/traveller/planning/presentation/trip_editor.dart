@@ -9,6 +9,7 @@ import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
 import 'package:wayhunter_mobile/features/friends/presentation/friends_screen.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/data/trip_plans_api.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/domain/travel_districts.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/traveller_location_picker.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/traveller_place_picker.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_plan_widgets.dart';
@@ -38,6 +39,9 @@ class _TripEditorState extends State<TripEditor> {
   final _stopsScroll = ScrollController();
   late final _initialInfo =
       widget.plan?.information ?? widget.draft?.information;
+  late String? _primaryDistrictCode =
+      widget.plan?.information.primaryDistrictCode;
+  bool _primaryDistrictChanged = false;
   late final _name = TextEditingController(text: _initialInfo?.name);
   late final _vehicle = TextEditingController(text: _initialInfo?.vehicle);
   late final _budget = TextEditingController(
@@ -95,6 +99,8 @@ class _TripEditorState extends State<TripEditor> {
         budget: parseTripBudget(_budget.text)!,
         vehicle: _vehicle.text.trim(),
         headcount: parseTripHeadcount(_headcount.text)!,
+        primaryDistrictCode: _primaryDistrictCode,
+        primaryDistrictChanged: _primaryDistrictChanged,
       );
       _step = widget.plan == null ? _Step.stops : _Step.review;
     });
@@ -273,8 +279,7 @@ class _TripEditorState extends State<TripEditor> {
     final confirmed = await showWayhunterConfirmation(
       context,
       title: 'Create another request?',
-      message:
-          'Continue only if the trip is missing from My Plans. The previous request may have saved it.',
+      message: 'Continue only if the trip is missing from My Plans. The previous request may have saved it.',
       confirmLabel: 'Try saving again',
     );
     if (confirmed && mounted && widget.api.canShowPrivateData) {
@@ -344,6 +349,32 @@ class _TripEditorState extends State<TripEditor> {
             validator: (value) => parseTripHeadcount(value ?? '') == null
                 ? 'Enter a valid group size of at least 1.'
                 : null,
+          ),
+          DropdownButtonFormField<String>(
+            initialValue: _primaryDistrictCode ?? '',
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Primary district (optional)',
+              helperText: 'Choose the main destination for the whole trip.',
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Unspecified')),
+              if (_primaryDistrictCode case final code?
+                  when !travelDistricts.containsKey(code))
+                DropdownMenuItem(
+                  value: code,
+                  child: Text('Saved district ($code)'),
+                ),
+              for (final district in travelDistricts.entries)
+                DropdownMenuItem(
+                  value: district.key,
+                  child: Text(district.value),
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _primaryDistrictCode = value == '' ? null : value;
+              _primaryDistrictChanged = true;
+            }),
           ),
           WayhunterButton.primary(label: 'Continue', onPressed: _continue),
           if (widget.plan == null)

@@ -1,0 +1,30 @@
+/// Keep in sync with the backend TravelDistrictReference seed.
+const travelDistrictReferenceVersion = 'lk-iso-dcs-2024-v1';
+
+const travelDistricts = <String, String>{
+  'LK-11': 'Colombo',
+  'LK-12': 'Gampaha',
+  'LK-13': 'Kalutara',
+  'LK-21': 'Kandy',
+  'LK-22': 'Matale',
+  'LK-23': 'Nuwara Eliya',
+  'LK-31': 'Galle',
+  'LK-32': 'Matara',
+  'LK-33': 'Hambantota',
+  'LK-41': 'Jaffna',
+  'LK-42': 'Kilinochchi',
+  'LK-43': 'Mannar',
+  'LK-44': 'Vavuniya',
+  'LK-45': 'Mullaitivu',
+  'LK-51': 'Batticaloa',
+  'LK-52': 'Ampara',
+  'LK-53': 'Trincomalee',
+  'LK-61': 'Kurunegala',
+  'LK-62': 'Puttalam',
+  'LK-71': 'Anuradhapura',
+  'LK-72': 'Polonnaruwa',
+  'LK-81': 'Badulla',
+  'LK-82': 'Moneragala',
+  'LK-91': 'Ratnapura',
+  'LK-92': 'Kegalle',
+};
