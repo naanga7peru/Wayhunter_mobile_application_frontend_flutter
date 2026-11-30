@@ -125,7 +125,15 @@ class TripPlansApi {
       await _request(
         ApiMethod.put,
         [_id(current.id)],
-        body: {...info.toJson(), 'expectedRowVersion': current.rowVersion},
+        body: {
+          ...info.toJson(
+            includePrimaryDistrict:
+                info.primaryDistrictChanged ||
+                info.primaryDistrictCode !=
+                    current.information.primaryDistrictCode,
+          ),
+          'expectedRowVersion': current.rowVersion,
+        },
         expectedSuccessStatus: 200,
       ),
       current.id,

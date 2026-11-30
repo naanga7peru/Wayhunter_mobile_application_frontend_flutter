@@ -172,6 +172,7 @@ class _Harness {
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -327,6 +328,37 @@ Future<void> _searchForPlace(WidgetTester tester, String query) async {
 }
 
 void main() {
+  test('district is backward compatible and serializes explicit clearing', () {
+    expect(TripPlan.fromJson(_plan()).information.primaryDistrictCode, isNull);
+    final selected = TripPlan.fromJson({
+      ..._plan(),
+      'primaryDistrictCode': 'LK-41',
+    });
+    expect(selected.information.toJson()['primaryDistrictCode'], 'LK-41');
+    expect(
+      selected.information.toJson(includePrimaryDistrict: false),
+      isNot(contains('primaryDistrictCode')),
+    );
+    final info = selected.information;
+    final cleared = TripInformation(
+      name: info.name,
+      start: info.start,
+      end: info.end,
+      budget: info.budget,
+      vehicle: info.vehicle,
+      headcount: info.headcount,
+      primaryDistrictChanged: true,
+    );
+    expect(cleared.toJson(), containsPair('primaryDistrictCode', null));
+    expect(
+      TripPlan.fromJson({
+        ..._plan(),
+        'primaryDistrictCode': null,
+      }).information.primaryDistrictCode,
+      isNull,
+    );
+  });
+
   testWidgets('Compact Trip Editor keeps Continue and Back usable', (
     tester,
   ) async {

@@ -41,6 +41,8 @@ class TripInformation {
     required this.budget,
     required this.vehicle,
     required this.headcount,
+    this.primaryDistrictCode,
+    this.primaryDistrictChanged = false,
   });
 
   final String name;
@@ -49,14 +51,19 @@ class TripInformation {
   final num budget;
   final String vehicle;
   final int headcount;
+  final String? primaryDistrictCode;
+  final bool primaryDistrictChanged;
 
-  Map<String, Object> toJson() => {
+  Map<String, Object?> toJson({bool? includePrimaryDistrict}) => {
     'tripName': name,
     'startDate': tripDate(start),
     'endDate': tripDate(end),
     'budgetLkr': budget,
     'vehicleType': vehicle,
     'headcount': headcount,
+    if (includePrimaryDistrict ??
+        (primaryDistrictChanged || primaryDistrictCode != null))
+      'primaryDistrictCode': primaryDistrictCode,
   };
 }
 
@@ -180,6 +187,10 @@ class TripPlan {
             headcount > 0) {
       final from = parseTripDate(start);
       final to = parseTripDate(end);
+      final districtCode = json['primaryDistrictCode'];
+      if (districtCode != null && districtCode is! String) {
+        throw const ApiException(ApiError.invalidResponse);
+      }
       if (from != null &&
           to != null &&
           !to.isBefore(from) &&
@@ -198,6 +209,7 @@ class TripPlan {
               budget: budget,
               vehicle: vehicle,
               headcount: headcount,
+              primaryDistrictCode: districtCode as String?,
             ),
             stops: List.unmodifiable(stops),
             rowVersion: version,
