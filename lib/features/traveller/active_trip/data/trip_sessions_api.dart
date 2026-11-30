@@ -2,6 +2,7 @@ import 'package:wayhunter_mobile/app/router/app_routes.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/network/api_dto.dart';
+import 'package:wayhunter_mobile/features/traveller/active_trip/data/current_trip_session_discovery.dart';
 import 'package:wayhunter_mobile/features/traveller/active_trip/data/trip_recovery_store.dart';
 import 'package:wayhunter_mobile/features/traveller/active_trip/domain/trip_session.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
@@ -16,14 +17,19 @@ class _RecoveryOperations {
 
 /// Scoped to the authenticated shell, with durable reconciliation markers on Android.
 class TripSessionsApi {
-  TripSessionsApi(this._api, this._session, {TripRecoveryStore? recoveryStore})
-    : _token = _session.accessToken,
-      _owner = _session.state.user?.id,
-      _state = _session.state,
-      _recoveryStore = recoveryStore,
-      _operations = recoveryStore == null
-          ? _RecoveryOperations()
-          : (_storeOperations[recoveryStore] ??= _RecoveryOperations());
+  TripSessionsApi(
+    this._api,
+    this._session, {
+    TripRecoveryStore? recoveryStore,
+    CurrentTripSessionDiscovery? discovery,
+  }) : _token = _session.accessToken,
+       _owner = _session.state.user?.id,
+       _state = _session.state,
+       _recoveryStore = recoveryStore,
+       _discovery = discovery,
+       _operations = recoveryStore == null
+           ? _RecoveryOperations()
+           : (_storeOperations[recoveryStore] ??= _RecoveryOperations());
 
   // Bootstrap shares the store across authenticated shells. A replacement
   // adapter must wait for the old operation to release the owner/trip key.
@@ -35,6 +41,7 @@ class TripSessionsApi {
   final String? _owner;
   final SessionState _state;
   final TripRecoveryStore? _recoveryStore;
+  final CurrentTripSessionDiscovery? _discovery;
   final _RecoveryOperations _operations;
   final _known = <String, TripSession>{};
   final _pending = <String, String>{};
@@ -51,10 +58,42 @@ class TripSessionsApi {
   TripSession? known(TripPlanRef plan) =>
       belongsTo(_session) ? _known[plan.id.toLowerCase()] : null;
 
-  bool startNeedsVerification(TripPlanRef plan) =>
+  bool get discoveryEnabled => _discovery != null;
+
+  Future<TripSession?> discoverCurrent(TripPlanRef plan) async {
+    _requireAccess();
+    if (!isTripPlanId(plan.id)) throw const ApiException(ApiError.notFound);
+    final discovery = _discovery;
+    if (discovery == null) throw const ApiException(ApiError.unavailable);
+    final TripSession? session;
+    try {
+      session = await discovery.find(plan);
+    } finally {
+      _requireAccess();
+    }
+    if (session != null &&
+        (session.reference.plan.id.toLowerCase() != plan.id.toLowerCase() ||
+            !isTripPlanId(session.reference.session.id) ||
+            session.status == TripSessionStatus.finished)) {
+      throw const ApiException(ApiError.invalidResponse);
+    }
+    return session;
+  }
+
+  /// Clears a stale receipt after an explicit absence without dropping a
+  /// session confirmed by a concurrent recovery.
+  void clearKnownAfterDiscovery(TripPlanRef plan, TripSession? previous) {
+    if (previous != null && identical(known(plan), previous)) {
+      _known.remove(plan.id.toLowerCase());
+    }
+  }
+
+  bool hasPendingStart(TripPlanRef plan) =>
       belongsTo(_session) &&
-      _pending[plan.id.toLowerCase()] == pendingTripStart &&
-      known(plan) == null;
+      _pending[plan.id.toLowerCase()] == pendingTripStart;
+
+  bool startNeedsVerification(TripPlanRef plan) =>
+      hasPendingStart(plan) && known(plan) == null;
 
   bool finishNeedsVerification(TripPlanRef plan) {
     final marker = _pending[plan.id.toLowerCase()];
@@ -91,7 +130,10 @@ class TripSessionsApi {
     );
   }
 
-  Future<ActiveTripArgs> open(TripPlanRef plan) async {
+  Future<ActiveTripArgs> open(
+    TripPlanRef plan, {
+    bool allowStart = true,
+  }) async {
     _requireAccess();
     if (!isTripPlanId(plan.id)) throw const ApiException(ApiError.notFound);
     final key = _recoveryKey(plan);
@@ -105,7 +147,10 @@ class TripSessionsApi {
     if (marker != null) {
       return ActiveTripArgs(plan: plan, session: TripSessionRef(marker));
     }
-    return (known(plan) ?? await start(plan)).reference;
+    final reference = known(plan)?.reference;
+    if (reference != null) return reference;
+    if (!allowStart) throw const ApiException(ApiError.conflict);
+    return (await start(plan)).reference;
   }
 
   Future<TripSession> recover(ActiveTripArgs args) => _request(

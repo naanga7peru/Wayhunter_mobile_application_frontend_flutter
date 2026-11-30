@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
+import 'package:wayhunter_mobile/core/network/api_client.dart';
+import 'package:wayhunter_mobile/core/network/session_api.dart';
 import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
 import 'package:wayhunter_mobile/core/storage/android_credential_store.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
+
+import 'api_client_test.dart' show FakeTransport;
 
 class MemoryCredentialStore implements CredentialStore {
   MemoryCredentialStore([this.saved]);
@@ -56,6 +60,186 @@ void main() {
     user: UserRef('user-2'),
     accessToken: 'fixture-replacement-token',
   );
+
+  group('session-bound transport', () {
+    const path = ['test-resource'];
+    late SessionController session;
+    late Completer<TransportResponse> response;
+    late FakeTransport transport;
+    late ApiClient client;
+    late SessionApi api;
+    late List<int> statuses;
+    final unauthorized = throwsA(
+      isA<ApiException>().having(
+        (error) => error.kind,
+        'kind',
+        ApiError.unauthorized,
+      ),
+    );
+
+    setUp(() async {
+      session = SessionController(MemoryCredentialStore(credential));
+      addTearDown(session.dispose);
+      await session.restore();
+      response = Completer<TransportResponse>();
+      transport = FakeTransport((_) => response.future);
+      client = ApiClient(
+        baseUrl: Uri.parse('https://example.test'),
+        transport: transport,
+        tokens: session,
+        captureUnauthorizedHandler: session.captureUnauthorizedHandler,
+      );
+      api = SessionApi(client, session);
+      statuses = [];
+    });
+
+    test(
+      'current session receives one callback and forwards headers',
+      () async {
+        final result = api.request(
+          ApiMethod.post,
+          path,
+          idempotencyKey: 'fixture-operation',
+          ifMatch: '"fixture-revision"',
+          expectedSuccessStatus: 201,
+          onSuccessStatus: statuses.add,
+        );
+        expect(
+          transport.requests.single.headers,
+          containsPair('Idempotency-Key', 'fixture-operation'),
+        );
+        expect(
+          transport.requests.single.headers,
+          containsPair('If-Match', '"fixture-revision"'),
+        );
+        response.complete(const TransportResponse(201, [123, 125]));
+        expect(await result, isEmpty);
+        expect(statuses, [201]);
+      },
+    );
+
+    for (final status in [200, 204]) {
+      test('current session receives one callback for empty $status', () async {
+        final result = api.request(
+          ApiMethod.get,
+          path,
+          onSuccessStatus: statuses.add,
+        );
+        response.complete(TransportResponse(status, []));
+        expect(await result, isNull);
+        expect(statuses, [status]);
+      });
+    }
+
+    for (final status in [200, 401]) {
+      test('late $status cannot affect the replacement account', () async {
+        final rejected = expectLater(
+          api.request(ApiMethod.get, path, onSuccessStatus: statuses.add),
+          unauthorized,
+        );
+        expect(transport.requests, hasLength(1));
+        await session.authenticate(
+          SessionCredential(
+            user: replacement.user,
+            accessToken: credential.accessToken,
+          ),
+        );
+        response.complete(TransportResponse(status, [123, 125]));
+        await rejected;
+        expect(statuses, isEmpty);
+        expect(session.state.status, SessionStatus.authenticated);
+        expect(session.state.user?.id, replacement.user.id);
+        expect(session.currentSessionRejected, isFalse);
+      });
+    }
+
+    test('late success cannot invoke the callback after logout', () async {
+      final rejected = expectLater(
+        api.request(ApiMethod.get, path, onSuccessStatus: statuses.add),
+        unauthorized,
+      );
+      expect(transport.requests, hasLength(1));
+      final logout = session.clear();
+      response.complete(const TransportResponse(204, []));
+      await rejected;
+      await logout;
+      expect(statuses, isEmpty);
+      expect(session.state.status, SessionStatus.signedOut);
+    });
+
+    test(
+      'a rejected session cannot receive a pending success callback',
+      () async {
+        final rejected = expectLater(
+          api.request(ApiMethod.get, path, onSuccessStatus: statuses.add),
+          unauthorized,
+        );
+        session.captureUnauthorizedHandler()();
+        expect(session.currentSessionRejected, isTrue);
+        response.complete(const TransportResponse(200, [123, 125]));
+        await rejected;
+        expect(statuses, isEmpty);
+      },
+    );
+
+    test('malformed JSON still fires the direct API status callback', () async {
+      final rejected = expectLater(
+        client.request(ApiMethod.get, path, onSuccessStatus: statuses.add),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.kind, 'kind', ApiError.invalidResponse)
+              .having((error) => error.statusCode, 'status', 200),
+        ),
+      );
+      expect(
+        transport.requests.single.headers,
+        isNot(contains('Authorization')),
+      );
+      response.complete(const TransportResponse(200, [123]));
+      await rejected;
+      expect(statuses, [200]);
+    });
+
+    test('unexpected 2xx status does not fire the callback', () async {
+      final rejected = expectLater(
+        api.request(
+          ApiMethod.get,
+          path,
+          expectedSuccessStatus: 200,
+          onSuccessStatus: statuses.add,
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((error) => error.kind, 'kind', ApiError.invalidResponse)
+              .having((error) => error.statusCode, 'status', 201),
+        ),
+      );
+      response.complete(const TransportResponse(201, [123, 125]));
+      await rejected;
+      expect(statuses, isEmpty);
+    });
+
+    test('per-call timeout overrides default and skips the callback', () async {
+      await expectLater(
+        api.request(
+          ApiMethod.get,
+          path,
+          timeout: Duration.zero,
+          onSuccessStatus: statuses.add,
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.kind,
+            'kind',
+            ApiError.timeout,
+          ),
+        ),
+      ).timeout(const Duration(seconds: 2));
+      response.complete(const TransportResponse(200, [123, 125]));
+      await Future<void>.delayed(Duration.zero);
+      expect(statuses, isEmpty);
+    });
+  });
 
   test(
     'session restores, expires, and can authenticate and clear again',

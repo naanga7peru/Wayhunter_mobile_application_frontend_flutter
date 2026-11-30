@@ -66,20 +66,28 @@ class ApiGamesReader implements GamesReader {
         );
       });
 
-  Future<Object?> _get(List<String> path) =>
-      _api.request(ApiMethod.get, ['api', 'mobile', 'games', ...path]);
+  Future<Object?> _get(List<String> path) => _api.request(ApiMethod.get, [
+    'api',
+    'mobile',
+    'games',
+    ...path,
+  ], expectedSuccessStatus: 200);
 
   static PublicGame _game(Map<String, Object?> dto) {
     final title = _field<String>(dto, 'title');
     final minutes = _count(dto, 'durationMinutes');
-    if (title.trim().isEmpty || minutes == 0) throw _invalid;
+    final published = decodeApiUtc(_field<String>(dto, 'publishedAtUtc'));
+    final expires = decodeApiUtc(_field<String>(dto, 'expiresAtUtc'));
+    if (title.trim().isEmpty || minutes == 0 || !expires.isAfter(published)) {
+      throw _invalid;
+    }
     return (
       id: _id(dto, 'gameId'),
       title: title,
       description: _field<String?>(dto, 'description'),
       durationMinutes: minutes,
-      publishedAt: _date(_field<String>(dto, 'publishedAtUtc')),
-      expiresAt: _date(_field<String>(dto, 'expiresAtUtc')),
+      publishedAt: published,
+      expiresAt: expires,
     );
   }
 
@@ -126,7 +134,7 @@ class ApiGamesReader implements GamesReader {
 
   static String _id(Map<String, Object?> dto, String key) {
     final value = _field<String>(dto, key);
-    if (!isGameId(value)) throw _invalid;
+    if (!isApiGuid(value)) throw _invalid;
     return value;
   }
 
@@ -134,11 +142,5 @@ class ApiGamesReader implements GamesReader {
     final value = _field<int>(dto, key);
     if (value < 0) throw _invalid;
     return value;
-  }
-
-  static DateTime _date(String value) {
-    final date = DateTime.tryParse(value);
-    if (date == null || !date.isUtc) throw _invalid;
-    return date;
   }
 }

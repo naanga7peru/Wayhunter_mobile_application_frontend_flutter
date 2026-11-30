@@ -22,7 +22,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "lk.wayhunter.wayhunter_mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -36,6 +35,21 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "environment"
+    productFlavors {
+        create("staging") {
+            dimension = "environment"
+            applicationIdSuffix = ".staging"
+        }
+        create("production") {
+            dimension = "environment"
+        }
+        create("preview") {
+            dimension = "environment"
+            applicationIdSuffix = ".preview"
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["MAPS_API_KEY"] =
@@ -46,6 +60,12 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withFlavor("environment" to "preview")) { variant ->
+        variant.enable = variant.buildType == "debug"
     }
 }
 

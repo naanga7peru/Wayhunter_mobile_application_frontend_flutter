@@ -6,7 +6,10 @@ import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 
 String locationCoordinates(LatLng point) =>
-    '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}';
+    stopCoordinates(point.latitude, point.longitude);
+
+String stopCoordinates(num latitude, num longitude) =>
+    '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
 
 class TravellerLocationPicker extends StatefulWidget {
   const TravellerLocationPicker({

@@ -9,11 +9,13 @@ class AccountReadPanel<T> extends StatefulWidget {
     required this.label,
     required this.load,
     required this.content,
+    this.errorBuilder,
   });
 
   final String label;
   final Future<T> Function() load;
   final Widget Function(T) content;
+  final Widget Function(Object, VoidCallback)? errorBuilder;
 
   @override
   State<AccountReadPanel<T>> createState() => _AccountReadPanelState<T>();
@@ -46,22 +48,25 @@ class _AccountReadPanelState<T> extends State<AccountReadPanel<T>> {
             return WayhunterLoadingView(label: 'Loading ${widget.label}');
           }
           final response = snapshot.requireData;
-          if (response.error != null) {
-            return WayhunterErrorView(
-              title: 'Could not load ${widget.label}',
-              message: switch (response.error) {
-                ApiException(kind: ApiError.network || ApiError.timeout) =>
-                  'Check your connection and try again.',
-                ApiException(
-                  kind: ApiError.unauthorized || ApiError.forbidden,
-                ) =>
-                  'Your account cannot access this information.',
-                ApiException(kind: ApiError.unavailable || ApiError.server) =>
-                  'This service is unavailable right now.',
-                _ => 'The service did not return the expected information.',
-              },
-              onRetry: _retry,
-            );
+          if (response.error case final error?) {
+            return widget.errorBuilder?.call(error, _retry) ??
+                WayhunterErrorView(
+                  title: 'Could not load ${widget.label}',
+                  message: switch (error) {
+                    ApiException(kind: ApiError.network || ApiError.timeout) =>
+                      'Check your connection and try again.',
+                    ApiException(
+                      kind: ApiError.unauthorized || ApiError.forbidden,
+                    ) =>
+                      'Your account cannot access this information.',
+                    ApiException(
+                      kind: ApiError.unavailable || ApiError.server,
+                    ) =>
+                      'This service is unavailable right now.',
+                    _ => 'The service did not return the expected information.',
+                  },
+                  onRetry: _retry,
+                );
           }
           return widget.content(response.data as T);
         },

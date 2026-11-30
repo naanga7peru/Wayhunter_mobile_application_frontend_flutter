@@ -147,7 +147,12 @@ class ApiWalletReader implements WalletReader {
   }
 
   Future<Object?> _get(List<String> path, [Map<String, String>? query]) =>
-      _api.request(ApiMethod.get, [..._base, ...path], query: query);
+      _api.request(
+        ApiMethod.get,
+        [..._base, ...path],
+        query: query,
+        expectedSuccessStatus: 200,
+      );
 
   static Map<String, Object?> _object(Object? value) {
     if (value is Map<String, Object?>) return value;

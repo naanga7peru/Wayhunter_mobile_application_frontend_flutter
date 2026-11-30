@@ -2,16 +2,20 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
 import 'package:wayhunter_mobile/shared/domain/models/coordinates.dart';
 
+typedef TripRoutePoint = ({double latitude, double longitude});
+
 class TripRoutePreview {
-  const TripRoutePreview({
+  const TripRoutePreview._({
     required this.distanceKm,
     required this.durationMinutes,
     required this.provider,
+    required this.geometry,
   });
 
   final num distanceKm;
   final num durationMinutes;
   final String provider;
+  final List<TripRoutePoint> geometry;
 
   static bool supportsStops(List<TripStop> stops) =>
       stops.length >= 2 &&
@@ -33,24 +37,25 @@ class TripRoutePreview {
         }
         when geometry.length >= 2 &&
             geometry.length <= 20000 &&
-            geometry.every(_validPoint) &&
             distance.isFinite &&
             distance >= 0 &&
             duration.isFinite &&
             duration >= 0 &&
             provider.trim().isNotEmpty) {
-      return TripRoutePreview(
+      return TripRoutePreview._(
         distanceKm: distance,
         durationMinutes: duration,
         provider: provider,
+        geometry: List.unmodifiable(geometry.map(_decodePoint)),
       );
     }
     throw const ApiException(ApiError.invalidResponse);
   }
 
-  static bool _validPoint(Object? value) => switch (value) {
-    {'latitude': final num latitude, 'longitude': final num longitude} =>
-      validCoordinates(latitude, longitude),
-    _ => false,
+  static TripRoutePoint _decodePoint(Object? value) => switch (value) {
+    {'latitude': final num latitude, 'longitude': final num longitude}
+        when validCoordinates(latitude, longitude) =>
+      (latitude: latitude.toDouble(), longitude: longitude.toDouble()),
+    _ => throw const ApiException(ApiError.invalidResponse),
   };
 }

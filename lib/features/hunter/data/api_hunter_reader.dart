@@ -24,7 +24,7 @@ class ApiHunterReader implements HunterHistory {
     return List.unmodifiable(
       value.map((entry) {
         if (entry case {'submissionId': final String id} when isApiGuid(id)) {
-          return _summary(entry, id);
+          return decodeSubmission(entry, id);
         }
         throw _invalid;
       }),
@@ -33,7 +33,7 @@ class ApiHunterReader implements HunterHistory {
 
   Future<HuntSummary> readStatus(String id) async {
     if (!isApiGuid(id)) throw const ApiException(ApiError.notFound);
-    return _summary(
+    return decodeSubmission(
       await _api.request(ApiMethod.get, [..._base, 'submissions', id]),
       id,
     );
@@ -65,7 +65,7 @@ class ApiHunterReader implements HunterHistory {
     throw _invalid;
   }
 
-  static HuntSummary _summary(Object? value, String id) {
+  static HuntSummary decodeSubmission(Object? value, String id) {
     if (value case {
       'placeName': final String name,
       'district': final String district,

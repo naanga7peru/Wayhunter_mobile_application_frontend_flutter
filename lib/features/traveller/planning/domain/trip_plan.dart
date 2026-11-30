@@ -18,6 +18,21 @@ DateTime? parseTripDate(String value) {
   return date != null && date.year > 0 && tripDate(date) == value ? date : null;
 }
 
+num? parseTripBudget(String input) {
+  final value = input.trim();
+  final amount = num.tryParse(value);
+  return amount != null &&
+          amount.isFinite &&
+          RegExp(r'^\d{1,16}(\.\d{1,2})?$').hasMatch(value)
+      ? amount
+      : null;
+}
+
+int? parseTripHeadcount(String input) {
+  final count = int.tryParse(input.trim());
+  return count != null && count >= 1 && count <= 2147483647 ? count : null;
+}
+
 class TripInformation {
   const TripInformation({
     required this.name,
@@ -48,6 +63,13 @@ class TripInformation {
 class TripStopDraft {
   const TripStopDraft(this.name, {this.placeId, this.latitude, this.longitude});
 
+  static const maxPlaceIdLength = 256;
+
+  static bool isValidName(String name) {
+    final length = name.trim().length;
+    return length > 0 && length <= 200;
+  }
+
   final String name;
   final String? placeId;
   final num? latitude;
@@ -57,7 +79,8 @@ class TripStopDraft {
     final lat = latitude;
     final lng = longitude;
     final providerId = placeId;
-    if (!validCoordinates(lat, lng) || (providerId?.length ?? 0) > 256) {
+    if (!validCoordinates(lat, lng) ||
+        (providerId?.length ?? 0) > maxPlaceIdLength) {
       throw const ApiException(ApiError.rejected);
     }
     return {
@@ -66,6 +89,14 @@ class TripStopDraft {
       if (lat != null && lng != null) ...{'latitude': lat, 'longitude': lng},
     };
   }
+}
+
+class TripDraft {
+  TripDraft({required this.information, required Iterable<TripStopDraft> stops})
+    : stops = List.unmodifiable(stops);
+
+  final TripInformation information;
+  final List<TripStopDraft> stops;
 }
 
 class TripStop {

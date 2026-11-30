@@ -82,7 +82,10 @@ class ApiClient {
     Object? jsonBody,
     bool requiresSession = false,
     String? ifMatch,
+    String? idempotencyKey,
     int? expectedSuccessStatus,
+    void Function(int statusCode)? onSuccessStatus,
+    Duration? timeout,
   }) async {
     final baseUrl = _baseUrl;
     if (baseUrl == null) throw const ApiException(ApiError.unavailable);
@@ -103,6 +106,14 @@ class ApiClient {
       }
       headers['If-Match'] = ifMatch;
     }
+    if (idempotencyKey != null) {
+      if (!isValidIdempotencyKey(idempotencyKey)) {
+        throw ArgumentError(
+          'Idempotency-Key requires 1–128 printable ASCII characters.',
+        );
+      }
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
     final body = jsonBody == null ? null : jsonEncode(jsonBody);
     if (body != null) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -119,7 +130,7 @@ class ApiClient {
     try {
       response = await _transport
           .send(TransportRequest(method, uri, headers, body))
-          .timeout(_timeout);
+          .timeout(timeout ?? _timeout);
     } on TimeoutException {
       throw const ApiException(ApiError.timeout);
     } on TransportFailure {
@@ -148,6 +159,7 @@ class ApiClient {
     if (expectedSuccessStatus != null && status != expectedSuccessStatus) {
       throw ApiException(ApiError.invalidResponse, statusCode: status);
     }
+    onSuccessStatus?.call(status);
     if (response.bodyBytes.isEmpty || status == 204) return null;
     try {
       return jsonDecode(utf8.decode(response.bodyBytes));
@@ -170,6 +182,11 @@ class ApiClient {
     }
     return url;
   }
+
+  static bool isValidIdempotencyKey(String key) =>
+      key.isNotEmpty &&
+      key.length <= 128 &&
+      key.codeUnits.every((code) => code >= 0x21 && code <= 0x7e);
 
   static int? _retryAfterSeconds(String? header) {
     final value = header?.trim();

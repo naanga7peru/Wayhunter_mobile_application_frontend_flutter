@@ -1,21 +1,27 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
 import 'package:wayhunter_mobile/features/advertisements/data/home_advertisements_api.dart';
+import 'package:wayhunter_mobile/features/profile/data/my_profile_api.dart';
 
 class HomeBanner extends StatefulWidget {
   const HomeBanner({
     super.key,
     required this.advertisements,
     this.loadAdvertisements,
+    this.openDestination,
+    this.placement = HomeAdvertisementPlacement.homeBanner,
     this.rotationInterval = const Duration(seconds: 3),
     this.refreshInterval = const Duration(seconds: 15),
   });
 
   final List<HomeAdvertisement> advertisements;
   final Future<List<HomeAdvertisement>> Function()? loadAdvertisements;
+  final Future<bool> Function(Uri)? openDestination;
+  final HomeAdvertisementPlacement placement;
   final Duration rotationInterval;
   final Duration refreshInterval;
 
@@ -29,6 +35,7 @@ class _HomeBannerState extends State<HomeBanner> with WidgetsBindingObserver {
   Timer? _rotationTimer;
   Timer? _refreshTimer;
   bool _refreshing = false;
+  bool _openingDestination = false;
   bool _routeIsCurrent = false;
   late bool _resumed;
   int _sourceVersion = 0;
@@ -139,6 +146,38 @@ class _HomeBannerState extends State<HomeBanner> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _openDestination(HomeAdvertisement ad) async {
+    final open = widget.openDestination;
+    final url = safePublicHttpsUrl(ad.destinationUrl?.toString());
+    if (open == null ||
+        url == null ||
+        _openingDestination ||
+        !_visible ||
+        _advertisements.isEmpty ||
+        _advertisements[_currentIndex] != ad) {
+      return;
+    }
+    final sourceVersion = _sourceVersion;
+    setState(() => _openingDestination = true);
+    var opened = false;
+    try {
+      opened = await open(url);
+    } on PlatformException {
+      // No browser could handle this destination.
+    } on MissingPluginException {
+      // External navigation is unavailable on this platform.
+    } finally {
+      if (mounted) {
+        setState(() => _openingDestination = false);
+        if (!opened && _visible && sourceVersion == _sourceVersion) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(content: Text('Could not open advertisement link')),
+          );
+        }
+      }
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -149,26 +188,72 @@ class _HomeBannerState extends State<HomeBanner> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_advertisements.isEmpty) {
-      return const WayhunterEmptyView(title: 'No active advertisements');
+      return WayhunterEmptyView(
+        title: widget.placement == HomeAdvertisementPlacement.sponsoredPoi
+            ? 'No active sponsored places'
+            : 'No active advertisements',
+      );
     }
     final banner = _advertisements[_currentIndex];
+    final sponsored =
+        banner.placement == HomeAdvertisementPlacement.sponsoredPoi;
+    final image = safePublicHttpsUrl(banner.imageUrl?.toString());
+    final fallback = _AdvertisementImagePlaceholder(
+      label: sponsored
+          ? 'Sponsored image unavailable'
+          : 'Advertisement image unavailable',
+    );
     return WayhunterSurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          const Text('Advertisement'),
+          Text(sponsored ? 'Sponsored' : 'Advertisement'),
           Text(banner.title, style: Theme.of(context).textTheme.titleMedium),
-          Image.network(
-            banner.imageUrl.toString(),
-            height: 120,
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) =>
-                const Text('Advertisement image unavailable'),
-          ),
+          if (image == null)
+            fallback
+          else
+            Image.network(
+              image.toString(),
+              height: 120,
+              fit: BoxFit.cover,
+              excludeFromSemantics: true,
+              frameBuilder: (context, child, frame, synchronous) =>
+                  synchronous || frame != null
+                  ? child
+                  : const _AdvertisementImagePlaceholder(
+                      label: 'Loading image',
+                    ),
+              errorBuilder: (_, _, _) => fallback,
+            ),
+          if (widget.openDestination != null)
+            if (safePublicHttpsUrl(banner.destinationUrl?.toString()) != null)
+              TextButton.icon(
+                onPressed: _openingDestination
+                    ? null
+                    : () => _openDestination(banner),
+                icon: const Icon(Icons.open_in_new),
+                label: Text(sponsored ? 'Open sponsor link' : 'Open ad link'),
+              )
+            else
+              const Text('External link unavailable'),
         ],
       ),
     );
   }
+}
+
+class _AdvertisementImagePlaceholder extends StatelessWidget {
+  const _AdvertisementImagePlaceholder({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 120,
+    child: ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Center(child: Text(label, textAlign: TextAlign.center)),
+    ),
+  );
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,8 +16,13 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
+import 'package:wayhunter_mobile/features/traveller/active_trip/data/trip_sessions_api.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/data/trip_plans_api.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_route_preview.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/presentation/traveller_screens.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_editor.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_route_review.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
 
 const _id = '10000000-0000-0000-0000-000000000001';
@@ -26,6 +32,17 @@ const _owner = '10000000-0000-0000-0000-000000000004';
 const _version = 'AAAAAAAAAAE=';
 const _nextVersion = 'AAAAAAAAAAI=';
 const _base = '/api/mobile/trip-plans';
+const _placeSearchPath = '$_base/places/search';
+const _placeId = 'provider-Place_1';
+const _placeDetailsPath = '$_base/places/$_placeId';
+const _place = {
+  'providerPlaceId': _placeId,
+  'name': 'Jaffna Fort',
+  'latitude': 9.661,
+  'longitude': 80.01,
+  'providerName': 'GooglePlaces',
+  'isVerified': false,
+};
 const _previewPath = '$_base/routes/preview';
 const _routePreview = {
   'routeGeometry': [
@@ -94,6 +111,9 @@ class _MemoryStore implements CredentialStore {
 }
 
 class _Harness {
+  _Harness({this.handleUnauthorized = false});
+
+  final bool handleUnauthorized;
   final store = _MemoryStore();
   final transport = _TripTransport();
   late final session = SessionController(store);
@@ -101,6 +121,9 @@ class _Harness {
     baseUrl: Uri.https('example.invalid'),
     transport: transport,
     tokens: session,
+    captureUnauthorizedHandler: handleUnauthorized
+        ? session.captureUnauthorizedHandler
+        : null,
   );
 
   SessionCredential get credential => const SessionCredential(
@@ -254,6 +277,11 @@ class _PickerMap extends MethodChannelGoogleMapsFlutter {
   Future<void> animateCamera(CameraUpdate update, {required int mapId}) async {
     cameraUpdates.add(update);
   }
+
+  @override
+  Future<void> moveCamera(CameraUpdate update, {required int mapId}) async {
+    cameraUpdates.add(update);
+  }
 }
 
 _PickerMap _mockPickerMap(WidgetTester tester) {
@@ -270,9 +298,9 @@ _PickerMap _mockPickerMap(WidgetTester tester) {
 
 Future<void> _openNewTripStops(
   WidgetTester tester,
-  _Harness harness,
-  _PickerServices picker,
-) async {
+  _Harness harness, [
+  _PickerServices? picker,
+]) async {
   await harness.open(tester, picker: picker);
   await tap(tester, find.text('Create new trip'));
   for (final (i, value) in [
@@ -288,14 +316,503 @@ Future<void> _openNewTripStops(
   await tap(tester, find.text('Continue'));
 }
 
+Future<void> _enterPlaceQuery(WidgetTester tester, String query) async {
+  await tester.enterText(find.widgetWithText(TextField, 'Place name'), query);
+  await tester.pump();
+}
+
+Future<void> _searchForPlace(WidgetTester tester, String query) async {
+  await _enterPlaceQuery(tester, query);
+  await tap(tester, find.text('Search'));
+}
+
 void main() {
+  testWidgets('Compact Trip Editor keeps Continue and Back usable', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final h = _Harness()..mock((_) => fail('Unexpected trip API request'));
+    await h.open(tester);
+    await tap(tester, find.text('Create new trip'));
+    await enter(tester, 0, 'Compact trip');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    for (final (index, value) in [
+      (1, '2026-11-27'),
+      (2, '2026-11-28'),
+      (3, '8500'),
+      (4, 'Van'),
+      (5, '3'),
+    ]) {
+      await enter(tester, index, value);
+    }
+    expect(tester.testTextInput.isVisible, isTrue);
+    final next = find.text('Continue');
+    await tester.ensureVisible(next);
+    expect(next.hitTestable(), findsOneWidget);
+    await tap(tester, next);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.text('Trip stops'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Compact trip'));
+    expect(find.text('Compact trip').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   final mapFinder = find.byType(GoogleMap);
   final openPicker = find.text('Pick on map');
   final confirm = find.widgetWithText(FilledButton, 'Confirm location');
   final useGps = find.text('Use current location');
 
+  testWidgets('Place search validates input and submits a trimmed query', (
+    tester,
+  ) async {
+    final h = _Harness();
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      expect(request.uri.path, _placeSearchPath);
+      expect(request.uri.queryParameters, {'query': 'Jaffna & coast'});
+      expect(request.body, isNull);
+      return _json(200, []);
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search'));
+    expect(
+      find.text('Enter a search term up to 200 characters.'),
+      findsOneWidget,
+    );
+    await _enterPlaceQuery(tester, 'a' * 201);
+    await tap(tester, find.text('Search'));
+    expect(
+      h.transport.requests.where((r) => r.uri.path == _placeSearchPath),
+      isEmpty,
+    );
+
+    await _enterPlaceQuery(tester, '  Jaffna & coast  ');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('No places found'), findsOneWidget);
+    expect(
+      h.transport.requests.where((r) => r.uri.path == _placeSearchPath),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('Place details selection returns to the editor without saving', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final pending = Completer<TransportResponse>();
+    final details = {..._place, 'name': 'Fort entrance', 'longitude': 180};
+    h.mock((request) {
+      if (request.method == ApiMethod.get) {
+        if (request.uri.path == _placeSearchPath) return _json(200, [_place]);
+        if (request.uri.path == _placeDetailsPath) {
+          expect(request.uri.hasQuery, isFalse);
+          expect(request.body, isNull);
+          return pending.future;
+        }
+        expect(request.uri.path, '$_base/$_id');
+        return _json(200, _plan());
+      }
+      expect(request.method, ApiMethod.post);
+      expect(request.uri.path, _base);
+      expect(body(request)['initialStops'], [
+        {
+          'name': 'Fort entrance',
+          'placeId': _placeId,
+          'latitude': 9.661,
+          'longitude': 180,
+        },
+      ]);
+      return _json(201, _plan());
+    });
+
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _searchForPlace(tester, 'Fort');
+    expect(find.text('GooglePlaces'), findsOneWidget);
+    await tester.tap(find.text('Jaffna Fort'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.bySemanticsLabel('Loading place details'), findsOneWidget);
+    expect(find.text('Use this place'), findsNothing);
+    pending.complete(_json(200, details));
+    await tester.pumpAndSettle();
+    expect(find.text('Fort entrance'), findsOneWidget);
+    expect(find.text('9.661, 180'), findsOneWidget);
+    expect(find.text('Unverified place'), findsOneWidget);
+    await tap(tester, find.text('Use this place'));
+    expect(find.text('Trip stops'), findsOneWidget);
+    expect(find.text('Fort entrance'), findsOneWidget);
+    expect(find.text('Pick on map'), findsOneWidget);
+    await tap(tester, find.text('Add stop'));
+    await tap(tester, find.text('Review trip'));
+    expect(find.text('1. Fort entrance'), findsOneWidget);
+    expect(
+      h.transport.requests.every((request) => request.method == ApiMethod.get),
+      isTrue,
+    );
+    await tap(tester, find.text('Save trip'));
+    expect(
+      h.transport.requests.where((r) => r.method == ApiMethod.post),
+      hasLength(1),
+    );
+  });
+
   testWidgets(
-    'saved Route Review sends ordered pins and retries provider errors',
+    'Saved trip selection fills the existing stop form without a write',
+    (tester) async {
+      final h = _Harness();
+      h.mock((request) {
+        expect(request.method, ApiMethod.get);
+        return switch (request.uri.path) {
+          _base => _json(200, [_plan()]),
+          _placeSearchPath => _json(200, [_place]),
+          _placeDetailsPath => _json(200, _place),
+          _ => _json(200, _plan()),
+        };
+      });
+      await h.open(tester);
+      await tap(tester, find.text('My Plans'));
+      await tap(tester, find.text('Synthetic trip'));
+      await tester.scrollUntilVisible(
+        find.text('Search places'),
+        150,
+        scrollable: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tap(tester, find.text('Search places'));
+      await _searchForPlace(tester, 'Fort');
+      await tap(tester, find.text('Jaffna Fort'));
+      await tap(tester, find.text('Use this place'));
+      expect(find.text('Jaffna Fort'), findsOneWidget);
+      expect(find.text('Pick location on map'), findsOneWidget);
+      expect(
+        h.transport.requests.every(
+          (request) => request.method == ApiMethod.get,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Place search retries network errors and preserves manual entry',
+    (tester) async {
+      final h = _Harness();
+      var searches = 0;
+      h.mock((request) {
+        expect(request.method, ApiMethod.get);
+        expect(request.uri.path, _placeSearchPath);
+        expect(request.uri.queryParameters, {'query': 'Fort'});
+        if (++searches == 1) throw const TransportFailure();
+        return _json(503, {'code': 'PLACES_PROVIDER_UNAVAILABLE'});
+      });
+      await _openNewTripStops(tester, h);
+      await enter(tester, 0, 'Manual destination');
+      await tap(tester, find.text('Search places'));
+      await _searchForPlace(tester, 'Fort');
+      expect(find.text('Check your connection and try again.'), findsOneWidget);
+      await tap(tester, find.text('Retry'));
+      expect(find.text('Place provider unavailable'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Manual destination'), findsOneWidget);
+      await tap(tester, find.text('Add stop'));
+      await tap(tester, find.text('Review trip'));
+      expect(find.text('1. Manual destination'), findsOneWidget);
+      expect(searches, 2);
+    },
+  );
+
+  testWidgets('Place search reports an expired session on 401', (tester) async {
+    final h = _Harness();
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      expect(request.uri.path, _placeSearchPath);
+      return const TransportResponse(401, []);
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _searchForPlace(tester, 'Fort');
+    expect(find.text('Session expired'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Search'), findsNothing);
+  });
+
+  testWidgets('A Place Details 401 returns to the sign-in gate', (
+    tester,
+  ) async {
+    final h = _Harness(handleUnauthorized: true);
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      return request.uri.path == _placeSearchPath
+          ? _json(200, [_place])
+          : const TransportResponse(401, []);
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _searchForPlace(tester, 'Fort');
+    await tap(tester, find.text('Jaffna Fort'));
+    expect(find.text('Your session ended. Sign in again.'), findsOneWidget);
+    expect(h.session.state.status, SessionStatus.expired);
+    expect(find.text('Use this place'), findsNothing);
+  });
+
+  testWidgets('A newer place query discards a stale search response', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final pending = Completer<TransportResponse>();
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      expect(request.uri.path, _placeSearchPath);
+      return request.uri.queryParameters['query'] == 'Fort'
+          ? pending.future
+          : _json(200, []);
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _enterPlaceQuery(tester, 'Fort');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Searching places'), findsOneWidget);
+    await _searchForPlace(tester, 'Coast');
+    expect(find.text('No places found'), findsOneWidget);
+    pending.complete(_json(200, [_place]));
+    await tester.pumpAndSettle();
+    expect(find.text('Jaffna Fort'), findsNothing);
+  });
+
+  testWidgets('Leaving Place Details discards its pending response', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final pending = Completer<TransportResponse>();
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      return request.uri.path == _placeSearchPath
+          ? _json(200, [_place])
+          : pending.future;
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _searchForPlace(tester, 'Fort');
+    await tester.tap(find.text('Jaffna Fort'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    pending.complete(_json(200, {..._place, 'name': 'Stale details'}));
+    await tester.pumpAndSettle();
+    expect(find.text('Jaffna Fort'), findsOneWidget);
+    expect(find.text('Stale details'), findsNothing);
+    expect(find.text('Use this place'), findsNothing);
+  });
+
+  testWidgets('Account switching discards a pending place response', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final pending = Completer<TransportResponse>();
+    h.mock((request) {
+      expect(request.method, ApiMethod.get);
+      expect(request.uri.path, _placeSearchPath);
+      return pending.future;
+    });
+    await _openNewTripStops(tester, h);
+    await tap(tester, find.text('Search places'));
+    await _enterPlaceQuery(tester, 'Fort');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await h.session.authenticate(
+      const SessionCredential(
+        user: UserRef('other-synthetic-user'),
+        accessToken: 'other-synthetic-token',
+      ),
+    );
+    pending.complete(_json(200, [_place]));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Search places'), findsNothing);
+    expect(find.text('Jaffna Fort'), findsNothing);
+    expect(
+      h.transport.requests.where((r) => r.uri.path == _placeSearchPath),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    'Route Review renders provider geometry and ordered saved stop markers',
+    (tester) async {
+      final map = _mockPickerMap(tester);
+      final h = _Harness();
+      h.mock((request) {
+        if (request.uri.path == _base) return _json(200, [_plan()]);
+        if (request.uri.path == '$_base/$_id') {
+          return _json(200, _plan(stops: _pinnedStops()));
+        }
+        expect(request.uri.path, _previewPath);
+        expect(request.method, ApiMethod.post);
+        return _json(200, {
+          ..._routePreview,
+          'routeGeometry': [
+            {'latitude': 7.51, 'longitude': 80.01},
+            {'latitude': 7.7, 'longitude': 81.6},
+            {'latitude': 8.01, 'longitude': 81.51},
+          ],
+        });
+      });
+      await h.open(tester, picker: _PickerServices());
+      await tap(tester, find.text('My Plans'));
+      await tap(tester, find.text('Synthetic trip'));
+      await openRouteReview(tester);
+
+      final routeMap = tester.widget<GoogleMap>(mapFinder);
+      expect(routeMap.polylines.single.points, const [
+        LatLng(7.51, 80.01),
+        LatLng(7.7, 81.6),
+        LatLng(8.01, 81.51),
+      ]);
+      expect(
+        {
+          for (final marker in routeMap.markers)
+            marker.infoWindow.title: marker.position,
+        },
+        const {'1. Start': LatLng(7.5, 80), '2. End': LatLng(8, 81.5)},
+      );
+      expect(map.cameraUpdates.single.toJson(), [
+        'newLatLngBounds',
+        [
+          [7.5, 80.0],
+          [8.01, 81.6],
+        ],
+        32.0,
+      ]);
+      expect(find.textContaining('42.5 km'), findsOneWidget);
+      expect(find.text('Google Routes'), findsOneWidget);
+      expect(
+        h.transport.requests
+            .where((request) => request.method != ApiMethod.get)
+            .map((request) => request.uri.path),
+        [_previewPath],
+      );
+    },
+  );
+
+  testWidgets(
+    'Route Review hides an already rendered route after account replacement',
+    (tester) async {
+      _mockPickerMap(tester);
+      final h = _Harness();
+      addTearDown(h.session.dispose);
+      await h.session.authenticate(h.credential);
+      h.mock((_) => _json(200, _routePreview));
+      await tester.pumpWidget(
+        FoundationServices(
+          api: h.client,
+          session: h.session,
+          maps: _PickerServices(),
+          child: MaterialApp(
+            home: Scaffold(
+              body: TripRouteReview(
+                api: h.api,
+                plan: TripPlan.fromJson(_plan(stops: _pinnedStops())),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(mapFinder, findsOneWidget);
+
+      await h.session.authenticate(
+        const SessionCredential(
+          user: UserRef(_stopA),
+          accessToken: 'synthetic-replacement',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(mapFinder, findsNothing);
+      expect(find.text('Synthetic trip'), findsNothing);
+      expect(find.text('1. Start'), findsNothing);
+      expect(find.textContaining('42.5 km'), findsNothing);
+      expect(find.text('Your account cannot access route review.'), findsOne);
+      expect(h.transport.requests, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Route Review gates the isolated Mapbox demo on Android opt-in',
+    (tester) async {
+      const optedIn = bool.fromEnvironment(
+        'WAYHUNTER_ENABLE_MAPBOX_ROUTE_PREVIEW',
+      );
+      final h = _Harness();
+      addTearDown(h.session.dispose);
+      await h.session.authenticate(h.credential);
+      h.mock((_) => _json(200, _routePreview));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TripRouteReview(
+              api: h.api,
+              plan: TripPlan.fromJson(_plan(stops: _pinnedStops())),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final open = find.text('Open synthetic Mapbox preview');
+      final expectDemo =
+          optedIn && defaultTargetPlatform == TargetPlatform.android;
+      expect(find.textContaining('42.5 km'), findsOneWidget);
+      if (!expectDemo) {
+        expect(open, findsNothing);
+        return;
+      }
+      await tap(tester, open);
+      expect(find.text('Mapbox synthetic route preview'), findsOneWidget);
+      expect(
+        find.textContaining('Mapbox configuration missing'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('42.5 km'), findsNothing);
+      expect(find.text('1. Start'), findsNothing);
+      expect(h.transport.requests, hasLength(1));
+
+      await h.session.authenticate(
+        const SessionCredential(
+          user: UserRef(_stopA),
+          accessToken: 'synthetic-replacement',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Route review access unavailable'), findsOneWidget);
+      expect(find.text('Mapbox synthetic route preview'), findsNothing);
+      expect(h.transport.requests, hasLength(1));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'saved Route Review retries offline and provider errors without Maps',
     (tester) async {
       final h = _Harness();
       var previews = 0;
@@ -307,9 +824,11 @@ void main() {
         expect(request.method, ApiMethod.post);
         expect(request.uri.path, _previewPath);
         expect(body(request), {'orderedStops': _routePreview['routeGeometry']});
-        return ++previews == 1
-            ? const TransportResponse(503, [])
-            : _json(200, _routePreview);
+        return switch (++previews) {
+          1 => throw const TransportFailure(),
+          2 => const TransportResponse(503, []),
+          _ => _json(200, _routePreview),
+        };
       });
       await h.open(tester);
       await tap(tester, find.text('My Plans'));
@@ -317,14 +836,21 @@ void main() {
       expect(previews, 0);
       await openRouteReview(tester);
       expect(find.text('Route estimate unavailable'), findsOneWidget);
+      expect(find.text('Check your connection and try again.'), findsOneWidget);
       expect(find.textContaining('Distance'), findsNothing);
+      expect(mapFinder, findsNothing);
+      await tap(tester, find.text('Retry'));
+      expect(find.text('Route estimate unavailable'), findsOneWidget);
+      expect(mapFinder, findsNothing);
       await tap(tester, find.text('Retry'));
       expect(find.textContaining('42.5 km'), findsOneWidget);
       expect(find.textContaining('52.0 min'), findsOneWidget);
       expect(find.text('1. Start'), findsOneWidget);
       expect(find.text('2. End'), findsOneWidget);
       expect(find.text('Estimate excludes live traffic.'), findsOneWidget);
-      expect(previews, 2);
+      expect(find.text('Route map unavailable.'), findsOneWidget);
+      expect(mapFinder, findsNothing);
+      expect(previews, 3);
     },
   );
 
@@ -371,6 +897,55 @@ void main() {
       expect(previews, 1);
     },
   );
+
+  testWidgets(
+    'Route Review keeps ordered stops and retry when geometry is incomplete',
+    (tester) async {
+      final h = _Harness();
+      var previews = 0;
+      h.mock((request) {
+        if (request.uri.path == _base) return _json(200, [_plan()]);
+        if (request.uri.path == '$_base/$_id') {
+          return _json(200, _plan(stops: _pinnedStops()));
+        }
+        expect(request.uri.path, _previewPath);
+        final result = Map<String, Object?>.of(_routePreview);
+        if (++previews == 1) {
+          result.remove('routeGeometry');
+        } else {
+          result['routeGeometry'] = [
+            {'latitude': 7.5, 'longitude': 80},
+            {'latitude': 91, 'longitude': 81},
+          ];
+        }
+        return _json(200, result);
+      });
+      await h.open(tester, picker: _PickerServices());
+      await tap(tester, find.text('My Plans'));
+      await tap(tester, find.text('Synthetic trip'));
+      await openRouteReview(tester);
+      for (var attempt = 1; attempt <= 2; attempt++) {
+        expect(
+          find.text('The route service returned an invalid estimate.'),
+          findsOneWidget,
+        );
+        expect(find.text('1. Start'), findsOneWidget);
+        expect(find.text('2. End'), findsOneWidget);
+        expect(mapFinder, findsNothing);
+        if (attempt == 1) await tap(tester, find.text('Retry'));
+      }
+      expect(previews, 2);
+    },
+  );
+
+  test('Route geometry preserves point order and is immutable', () {
+    final preview = TripRoutePreview.fromJson(_routePreview);
+    expect(preview.geometry, [
+      (latitude: 7.5, longitude: 80.0),
+      (latitude: 8.0, longitude: 81.5),
+    ]);
+    expect(() => preview.geometry.clear(), throwsUnsupportedError);
+  });
 
   test(
     'Route preview rejects invalid request and malformed provider geometry',
@@ -784,10 +1359,141 @@ void main() {
     pending.complete(const TransportResponse(503, []));
     await tester.pumpAndSettle();
     expect(find.text('Could not load trip plans'), findsOneWidget);
+    h.mock((_) => const TransportResponse(503, []));
+    await tap(tester, find.text('Retry'));
+    expect(find.text('Could not load trip plans'), findsOneWidget);
     h.mock((_) => _json(200, []));
     await tap(tester, find.text('Retry'));
     expect(find.text('No saved trips'), findsOneWidget);
   });
+
+  testWidgets(
+    'pending create accepts one tap and unexpected 2xx needs review',
+    (tester) async {
+      final h = _Harness();
+      final pending = Completer<TransportResponse>();
+      var writes = 0;
+      h.mock((request) {
+        expect(request.method, ApiMethod.post);
+        expect(request.uri.path, _base);
+        writes++;
+        return pending.future;
+      });
+      await _openNewTripStops(tester, h);
+      await tap(tester, find.widgetWithText(FilledButton, 'Review trip'));
+      final save = find.text('Save trip');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.tap(save);
+      await tester.pump();
+      expect(writes, 1);
+
+      pending.complete(_json(202, _plan()));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved trip'), findsNothing);
+      expect(find.text('Review retry'), findsOneWidget);
+      expect(find.text('Save trip'), findsNothing);
+      expect(writes, 1);
+    },
+  );
+
+  for (final status in [202, 204, 409]) {
+    testWidgets('cancel handles HTTP $status and submits one request', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 1200);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final h = _Harness();
+      final pending = Completer<TransportResponse>();
+      var cancellations = 0;
+      h.mock((request) {
+        if (request.method == ApiMethod.get) {
+          return _json(200, request.uri.path == _base ? [_plan()] : _plan());
+        }
+        expect(request.method, ApiMethod.delete);
+        expect(request.uri.path, '$_base/$_id');
+        cancellations++;
+        return pending.future;
+      });
+      await h.open(tester);
+      await tap(tester, find.text('My Plans'));
+      await tap(tester, find.text('Synthetic trip'));
+      await tap(tester, find.text('Cancel trip plan'));
+      final confirm = find.widgetWithText(FilledButton, 'Cancel trip');
+      await tester.tap(confirm);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(cancellations, 1);
+      expect(find.text('Saved trip'), findsOneWidget);
+      final cancel = find.widgetWithText(OutlinedButton, 'Cancel trip plan');
+      expect(tester.widget<OutlinedButton>(cancel).onPressed, isNull);
+
+      pending.complete(TransportResponse(status, const []));
+      await tester.pumpAndSettle();
+      if (status == 204) {
+        expect(find.text('My Plans'), findsOneWidget);
+        expect(find.text('Saved trip'), findsNothing);
+      } else {
+        expect(find.text('Saved trip'), findsOneWidget);
+        expect(
+          find.textContaining(
+            status == 409
+                ? 'already cancelled'
+                : 'Cancellation could not be confirmed',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Reload saved plan'), findsNothing);
+        expect(tester.widget<OutlinedButton>(cancel).onPressed, isNull);
+      }
+      expect(cancellations, 1);
+    });
+  }
+
+  for (final view in ['list', 'details', 'editor']) {
+    testWidgets('mounted $view hides private data after account replacement', (
+      tester,
+    ) async {
+      final h = _Harness();
+      addTearDown(h.session.dispose);
+      await h.session.authenticate(h.credential);
+      final plan = _plan(stops: [_stop(_stopA, 'Private stop', 0)]);
+      h.mock(
+        (request) => _json(200, request.uri.path == _base ? [plan] : plan),
+      );
+      final api = h.api;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: switch (view) {
+              'list' => MyTripPlans(api: api),
+              'details' => SavedTripDetails(
+                api: api,
+                reference: const TripPlanRef(_id),
+                sessions: TripSessionsApi(h.client, h.session),
+              ),
+              _ => TripEditor(api: api, plan: TripPlan.fromJson(plan)),
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic trip'), findsOneWidget);
+
+      await h.session.authenticate(
+        const SessionCredential(
+          user: UserRef(_stopB),
+          accessToken: 'synthetic-replacement',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Trip access unavailable'), findsOneWidget);
+      expect(find.text('Synthetic trip'), findsNothing);
+      expect(find.text('Private stop'), findsNothing);
+    });
+  }
 
   testWidgets(
     'saved metadata edit and stop mutations carry latest server version',
@@ -847,6 +1553,7 @@ void main() {
       await tap(tester, find.text('Continue'));
       await tap(tester, find.text('Save trip'));
       expect(find.text('Edited trip'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Stop name'), 120);
       await enter(tester, 0, 'Second');
       await tap(tester, find.text('Add stop'));
       await tap(tester, find.byTooltip('Move Second up'));

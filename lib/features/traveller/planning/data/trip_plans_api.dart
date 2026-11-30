@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
@@ -17,12 +18,20 @@ class TripPlansApi {
 
   static const _base = ['api', 'mobile', 'trip-plans'];
 
+  Listenable get sessionChanges => _session;
+
+  bool get canShowPrivateData =>
+      _ownsSession && !_session.currentSessionRejected;
+
+  bool get _ownsSession =>
+      _token != null &&
+      _owner != null &&
+      identical(_state, _session.state) &&
+      _session.accessToken == _token &&
+      _session.state.user?.id == _owner;
+
   void _checkOwner() {
-    if (_token == null ||
-        _owner == null ||
-        !identical(_state, _session.state) ||
-        _session.accessToken != _token ||
-        _session.state.user?.id != _owner) {
+    if (!_ownsSession) {
       throw const ApiException(ApiError.unauthorized);
     }
   }
@@ -102,6 +111,7 @@ class TripPlansApi {
     await _request(
       ApiMethod.post,
       [],
+      expectedSuccessStatus: 201,
       body: {
         ...info.toJson(),
         'initialStops': [for (final stop in stops) stop.toJson()],
@@ -116,13 +126,14 @@ class TripPlansApi {
         ApiMethod.put,
         [_id(current.id)],
         body: {...info.toJson(), 'expectedRowVersion': current.rowVersion},
+        expectedSuccessStatus: 200,
       ),
       current.id,
     );
   }
 
   Future<void> cancel(String id) async {
-    await _request(ApiMethod.delete, [_id(id)]);
+    await _request(ApiMethod.delete, [_id(id)], expectedSuccessStatus: 204);
   }
 
   Future<TripPlan> addStop(TripPlan current, TripStopDraft stop) async =>
@@ -130,6 +141,7 @@ class TripPlansApi {
         await _request(
           ApiMethod.post,
           [_id(current.id), 'stops'],
+          expectedSuccessStatus: 200,
           body: {
             ...stop.toJson(),
             if (current.hasRowVersion) 'expectedRowVersion': current.rowVersion,
@@ -143,6 +155,7 @@ class TripPlansApi {
         await _request(
           ApiMethod.put,
           [_id(current.id), 'stops', 'order'],
+          expectedSuccessStatus: 200,
           body: {
             'stopIds': stopIds.map(_id).toList(),
             if (current.hasRowVersion) 'expectedRowVersion': current.rowVersion,
@@ -152,11 +165,12 @@ class TripPlansApi {
       );
 
   Future<TripPlan> removeStop(TripPlan current, String stopId) async => _decode(
-    await _request(ApiMethod.delete, [
-      _id(current.id),
-      'stops',
-      _id(stopId),
-    ], ifMatch: current.hasRowVersion ? '"${current.rowVersion}"' : null),
+    await _request(
+      ApiMethod.delete,
+      [_id(current.id), 'stops', _id(stopId)],
+      ifMatch: current.hasRowVersion ? '"${current.rowVersion}"' : null,
+      expectedSuccessStatus: 200,
+    ),
     current.id,
   );
 }

@@ -10,6 +10,7 @@ import 'package:wayhunter_mobile/features/friends/presentation/friends_screen.da
 import 'package:wayhunter_mobile/features/traveller/planning/data/trip_plans_api.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/traveller_location_picker.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/presentation/traveller_place_picker.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_plan_widgets.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
 
@@ -19,10 +20,12 @@ const createTripRoute = 'traveller.createTrip';
 enum _Step { information, stops, review }
 
 class TripEditor extends StatefulWidget {
-  const TripEditor({super.key, required this.api, this.plan});
+  const TripEditor({super.key, required this.api, this.plan, this.draft})
+    : assert(plan == null || draft == null);
 
   final TripPlansApi api;
   final TripPlan? plan;
+  final TripDraft? draft;
 
   @override
   State<TripEditor> createState() => _TripEditorState();
@@ -31,22 +34,23 @@ class TripEditor extends StatefulWidget {
 class _TripEditorState extends State<TripEditor> {
   final _form = GlobalKey<FormState>();
   final _stop = TextEditingController();
-  final _stops = <({String name, LatLng? location})>[];
-  late final _name = TextEditingController(text: widget.plan?.information.name);
-  late final _vehicle = TextEditingController(
-    text: widget.plan?.information.vehicle,
-  );
+  late final _stops = <TripStopDraft>[...?widget.draft?.stops];
+  final _stopsScroll = ScrollController();
+  late final _initialInfo =
+      widget.plan?.information ?? widget.draft?.information;
+  late final _name = TextEditingController(text: _initialInfo?.name);
+  late final _vehicle = TextEditingController(text: _initialInfo?.vehicle);
   late final _budget = TextEditingController(
-    text: widget.plan?.information.budget.toString(),
+    text: _initialInfo?.budget.toString(),
   );
   late final _headcount = TextEditingController(
-    text: widget.plan?.information.headcount.toString(),
+    text: _initialInfo?.headcount.toString(),
   );
   late final _start = TextEditingController(
-    text: widget.plan == null ? null : tripDate(widget.plan!.information.start),
+    text: _initialInfo == null ? null : tripDate(_initialInfo.start),
   );
   late final _end = TextEditingController(
-    text: widget.plan == null ? null : tripDate(widget.plan!.information.end),
+    text: _initialInfo == null ? null : tripDate(_initialInfo.end),
   );
   _Step _step = _Step.information;
   TripInformation? _info;
@@ -55,10 +59,17 @@ class _TripEditorState extends State<TripEditor> {
   bool _uncertainCreate = false;
   String? _error;
   String? _stopError;
+  String? _draftReviewError;
   LatLng? _stopLocation;
+  TripStopDraft? _selectedPlace;
+  TripStopDraft? _editingStop;
+
+  num? get _latitude => _stopLocation?.latitude ?? _selectedPlace?.latitude;
+  num? get _longitude => _stopLocation?.longitude ?? _selectedPlace?.longitude;
 
   @override
   void dispose() {
+    _stopsScroll.dispose();
     for (final controller in [
       _name,
       _vehicle,
@@ -81,34 +92,105 @@ class _TripEditorState extends State<TripEditor> {
         name: _name.text.trim(),
         start: parseTripDate(_start.text.trim())!,
         end: parseTripDate(_end.text.trim())!,
-        budget: num.parse(_budget.text.trim()),
+        budget: parseTripBudget(_budget.text)!,
         vehicle: _vehicle.text.trim(),
-        headcount: int.parse(_headcount.text.trim()),
+        headcount: parseTripHeadcount(_headcount.text)!,
       );
       _step = widget.plan == null ? _Step.stops : _Step.review;
     });
   }
 
-  void _addStop() {
+  void _saveStop() {
     final name = _stop.text.trim();
+    final editing = _editingStop;
     setState(() {
       _stopError = switch (name) {
-        _ when name.isEmpty || name.length > 200 =>
+        _ when !TripStopDraft.isValidName(name) =>
           'Enter a stop name up to 200 characters.',
-        _ when _stops.length >= 100 =>
+        _ when editing == null && _stops.length >= 100 =>
           'A new trip can include up to 100 stops.',
         _
             when _stops.any(
-              (stop) => stop.name.toUpperCase() == name.toUpperCase(),
+              (stop) =>
+                  stop != editing &&
+                  stop.name.toUpperCase() == name.toUpperCase(),
             ) =>
           'This stop is already in the trip.',
         _ => null,
       };
       if (_stopError == null) {
-        _stops.add((name: name, location: _stopLocation));
-        _stop.clear();
-        _stopLocation = null;
+        final stop = TripStopDraft(
+          name,
+          placeId: name == _selectedPlace?.name
+              ? _selectedPlace?.placeId
+              : null,
+          latitude: _latitude,
+          longitude: _longitude,
+        );
+        if (editing == null) {
+          _stops.add(stop);
+        } else {
+          _stops[_stops.indexOf(editing)] = stop;
+        }
+        _clearStopInput();
       }
+    });
+  }
+
+  void _clearStopInput() {
+    _stop.clear();
+    _stopLocation = null;
+    _selectedPlace = null;
+    _editingStop = null;
+    _stopError = null;
+    _draftReviewError = null;
+  }
+
+  void _editStop(TripStopDraft stop) {
+    setState(() {
+      _clearStopInput();
+      _editingStop = stop;
+      _stop.text = stop.name;
+      _selectedPlace = stop;
+    });
+    _stopsScroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _removeStop(TripStopDraft stop) => setState(() {
+    if (stop == _editingStop) _clearStopInput();
+    _stops.remove(stop);
+    _draftReviewError = null;
+  });
+
+  void _reviewStops() {
+    final error = widget.draft == null
+        ? null
+        : switch (_stops) {
+            _ when _editingStop != null =>
+              'Update or cancel the stop edit before reviewing.',
+            _ when _stops.length > 100 =>
+              'Remove stops until the trip has at most 100.',
+            _
+                when _stops.any(
+                  (stop) => !TripStopDraft.isValidName(stop.name),
+                ) =>
+              'Edit stop names to fit the 200-character limit.',
+            _
+                when _stops
+                        .map((stop) => stop.name.toUpperCase())
+                        .toSet()
+                        .length !=
+                    _stops.length =>
+              'Rename or remove duplicate stops before reviewing.',
+            _ => null,
+          };
+    setState(() {
+      _draftReviewError = error;
+      if (error == null) _step = _Step.review;
     });
   }
 
@@ -121,12 +203,28 @@ class _TripEditorState extends State<TripEditor> {
           maps: services.maps,
           permissions: services.permissions,
           location: services.location,
-          initialSelection: _stopLocation,
+          initialSelection: _latitude == null
+              ? null
+              : LatLng(_latitude!.toDouble(), _longitude!.toDouble()),
         ),
       ),
     );
     if (!mounted || location == null) return;
-    setState(() => _stopLocation = location);
+    setState(() {
+      _stopLocation = location;
+      _selectedPlace = null;
+    });
+  }
+
+  Future<void> _searchPlaces() async {
+    final stop = await pickTravellerPlace(context);
+    if (!mounted || stop == null) return;
+    setState(() {
+      _stop.text = stop.name;
+      _stopLocation = null;
+      _selectedPlace = stop;
+      _stopError = null;
+    });
   }
 
   void _moveStop(int from, int to) =>
@@ -141,16 +239,9 @@ class _TripEditorState extends State<TripEditor> {
     });
     try {
       final saved = plan == null
-          ? await widget.api.create(_info!, [
-              for (final stop in _stops)
-                TripStopDraft(
-                  stop.name,
-                  latitude: stop.location?.latitude,
-                  longitude: stop.location?.longitude,
-                ),
-            ])
+          ? await widget.api.create(_info!, _stops)
           : await widget.api.update(plan, _info!);
-      if (!mounted) return;
+      if (!mounted || !widget.api.canShowPrivateData) return;
       if (plan == null) {
         Navigator.of(context).pushReplacementNamed<void, void>(
           AppRoutes.tripPlan,
@@ -174,6 +265,11 @@ class _TripEditorState extends State<TripEditor> {
   }
 
   Future<void> _confirmRetry() async {
+    if (_busy ||
+        !_uncertainCreate ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final confirmed = await showWayhunterConfirmation(
       context,
       title: 'Create another request?',
@@ -181,7 +277,7 @@ class _TripEditorState extends State<TripEditor> {
           'Continue only if the trip is missing from My Plans. The previous request may have saved it.',
       confirmLabel: 'Try saving again',
     );
-    if (confirmed && mounted) {
+    if (confirmed && mounted && widget.api.canShowPrivateData) {
       setState(() => _uncertainCreate = false);
       await _save();
     }
@@ -232,15 +328,9 @@ class _TripEditorState extends State<TripEditor> {
             label: 'Budget (LKR)',
             controller: _budget,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            validator: (value) {
-              final text = value?.trim() ?? '';
-              final amount = num.tryParse(text);
-              return amount != null &&
-                      amount.isFinite &&
-                      RegExp(r'^\d{1,16}(\.\d{1,2})?$').hasMatch(text)
-                  ? null
-                  : 'Enter a nonnegative amount with up to two decimal places.';
-            },
+            validator: (value) => parseTripBudget(value ?? '') == null
+                ? 'Enter a nonnegative amount with up to two decimal places.'
+                : null,
           ),
           WayhunterTextField(
             label: 'Vehicle type',
@@ -251,12 +341,9 @@ class _TripEditorState extends State<TripEditor> {
             label: 'Group size',
             controller: _headcount,
             keyboardType: TextInputType.number,
-            validator: (value) {
-              final count = int.tryParse(value?.trim() ?? '');
-              return count != null && count >= 1 && count <= 2147483647
-                  ? null
-                  : 'Enter a valid group size of at least 1.';
-            },
+            validator: (value) => parseTripHeadcount(value ?? '') == null
+                ? 'Enter a valid group size of at least 1.'
+                : null,
           ),
           WayhunterButton.primary(label: 'Continue', onPressed: _continue),
           if (widget.plan == null)
@@ -271,19 +358,42 @@ class _TripEditorState extends State<TripEditor> {
 
   List<Widget> _editStops() => [
     WayhunterTextField(label: 'Stop name', controller: _stop),
-    WayhunterButton.secondary(label: 'Add stop', onPressed: _addStop),
     WayhunterButton.secondary(
-      label: 'Pick on map',
-      onPressed: _pickStopLocation,
+      label: _editingStop == null ? 'Add stop' : 'Update stop',
+      onPressed: _saveStop,
     ),
-    if (_stopLocation case final location?)
+    if (_editingStop != null)
+      WayhunterButton.secondary(
+        label: 'Cancel stop edit',
+        onPressed: () => setState(_clearStopInput),
+      ),
+    Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      children: [
+        WayhunterButton.secondary(
+          label: 'Pick on map',
+          onPressed: _pickStopLocation,
+        ),
+        if (context.dependOnInheritedWidgetOfExactType<FoundationServices>() !=
+            null)
+          WayhunterButton.secondary(
+            label: 'Search places',
+            onPressed: _searchPlaces,
+          ),
+      ],
+    ),
+    if (_latitude case final latitude?)
       ListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text('Draft pin ${locationCoordinates(location)}'),
+        title: Text('Draft pin ${stopCoordinates(latitude, _longitude!)}'),
         subtitle: const Text('Add a stop name to save this map location.'),
         trailing: IconButton(
           tooltip: 'Clear draft pin',
-          onPressed: () => setState(() => _stopLocation = null),
+          onPressed: () => setState(() {
+            _stopLocation = null;
+            _selectedPlace = null;
+          }),
           icon: const Icon(Icons.close),
         ),
       ),
@@ -295,22 +405,20 @@ class _TripEditorState extends State<TripEditor> {
           final stop = _stops[index];
           return TripStopTile(
             name: stop.name,
-            coordinates: stop.location == null
-                ? null
-                : 'Draft pin ${locationCoordinates(stop.location!)}',
+            coordinates: stop.draftPinLabel,
             index: index,
             moveUp: index > 0 ? () => _moveStop(index, index - 1) : null,
             moveDown: index + 1 < _stops.length
                 ? () => _moveStop(index, index + 1)
                 : null,
-            remove: () => setState(() => _stops.removeAt(index)),
+            remove: () => _removeStop(stop),
+            edit: widget.draft == null ? null : () => _editStop(stop),
           );
         },
       ),
-    WayhunterButton.primary(
-      label: 'Review trip',
-      onPressed: () => setState(() => _step = _Step.review),
-    ),
+    if (_draftReviewError case final error?)
+      Semantics(liveRegion: true, child: Text(error)),
+    WayhunterButton.primary(label: 'Review trip', onPressed: _reviewStops),
     WayhunterButton.secondary(
       label: 'Back to trip information',
       onPressed: () => setState(() => _step = _Step.information),
@@ -322,8 +430,7 @@ class _TripEditorState extends State<TripEditor> {
     if (widget.plan == null)
       for (final (index, stop) in _stops.indexed) ...[
         Text('${index + 1}. ${stop.name}'),
-        if (stop.location case final location?)
-          Text('Draft pin ${locationCoordinates(location)}'),
+        if (stop.draftPinLabel case final label?) Text(label),
       ],
     if (_error case final message?)
       Semantics(liveRegion: true, child: Text(message)),
@@ -362,7 +469,12 @@ class _TripEditorState extends State<TripEditor> {
   ];
 
   @override
-  Widget build(BuildContext context) => PopScope<Object?>(
+  Widget build(BuildContext context) =>
+      widget.plan == null && widget.draft == null
+      ? _editor(context)
+      : TripAccountView(api: widget.api, builder: _editor);
+
+  Widget _editor(BuildContext context) => PopScope<Object?>(
     canPop: !_busy && _step == _Step.information,
     onPopInvokedWithResult: (didPop, _) {
       if (didPop || _busy || _step == _Step.information) return;
@@ -373,6 +485,9 @@ class _TripEditorState extends State<TripEditor> {
       });
     },
     child: TripContent(
+      controller: widget.draft != null && _step == _Step.stops
+          ? _stopsScroll
+          : null,
       title: switch (_step) {
         _Step.information =>
           widget.plan == null ? 'Trip information' : 'Edit saved trip',
@@ -388,6 +503,12 @@ class _TripEditorState extends State<TripEditor> {
   );
 }
 
+extension on TripStopDraft {
+  String? get draftPinLabel => latitude == null || longitude == null
+      ? null
+      : 'Draft pin ${stopCoordinates(latitude!, longitude!)}';
+}
+
 class TripStopTile extends StatelessWidget {
   const TripStopTile({
     super.key,
@@ -397,6 +518,7 @@ class TripStopTile extends StatelessWidget {
     this.moveUp,
     this.moveDown,
     this.remove,
+    this.edit,
   });
 
   final String name;
@@ -405,6 +527,7 @@ class TripStopTile extends StatelessWidget {
   final VoidCallback? moveUp;
   final VoidCallback? moveDown;
   final VoidCallback? remove;
+  final VoidCallback? edit;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -415,6 +538,12 @@ class TripStopTile extends StatelessWidget {
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (edit != null)
+          IconButton(
+            tooltip: 'Edit $name',
+            onPressed: edit,
+            icon: const Icon(Icons.edit_outlined),
+          ),
         IconButton(
           tooltip: 'Move $name up',
           onPressed: moveUp,
