@@ -24,6 +24,7 @@ import '../../foundation/session_and_device_test.dart'
 Future<void> tapLabel(WidgetTester tester, String label) async {
   final target = find.text(label);
   await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
@@ -78,7 +79,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tapLabel(tester, 'Find voucher request');
-    await tester.enterText(find.byType(TextFormField), 'test-request');
+    await tester.enterText(find.byType(TextFormField), _requestId);
     await tapLabel(tester, 'Find request');
     expect(find.text('Approved'), findsOneWidget);
     expect(find.byType(QrImageView), findsNothing);
@@ -93,6 +94,7 @@ void main() {
     expect(find.text('Voucher issued'), findsOneWidget);
     expect(find.text('Voucher code: TEST-ONLY'), findsOneWidget);
     expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.text('Protected voucher image unavailable'), findsOneWidget);
   });
   testWidgets(
     'live redemption checks balance and reconciles an uncertain create',
@@ -141,7 +143,14 @@ void main() {
       await tapLabel(tester, 'Request voucher');
       expect(repository.creates, 1);
       expect(find.text('Pending Admin review'), findsNothing);
-      await tapLabel(tester, 'Check request and retry');
+      repository.missingOnNextRead = true;
+      await tapLabel(tester, 'Check request status');
+      expect(repository.creates, 1);
+      expect(
+        find.textContaining('request could not be confirmed'),
+        findsOneWidget,
+      );
+      await tapLabel(tester, 'Check request status');
       expect(repository.creates, 1);
       expect(find.text('Pending Admin review'), findsOneWidget);
       expect(find.text('Check voucher issuance'), findsNothing);
@@ -346,6 +355,287 @@ void main() {
     expect(find.text('DEMO · Sample data'), findsNothing);
   });
 
+  testWidgets(
+    'Authenticated Wallet keeps balance semantics and reads reward filters and offers',
+    (tester) async {
+      final wallet = _RoutedWallet()
+        ..respond = (request) {
+          switch (request.uri.path) {
+            case '$_walletPath/me/transactions':
+              expect(request.uri.queryParameters, {
+                'page': '1',
+                'pageSize': '20',
+                'kind': 'Reward',
+              });
+              return _json(200, {
+                'page': 1,
+                'pageSize': 20,
+                'totalCount': 0,
+                'items': [],
+              });
+            case '$_walletPath/vouchers/offers':
+              return _json(200, [_liveOffer]);
+            case '$_walletPath/vouchers/offers/$_offerId':
+              return _json(200, _liveOffer);
+            default:
+              fail('Unexpected Wallet read');
+          }
+        };
+      await wallet.open(tester);
+      expect(find.text('10,100'), findsOneWidget);
+      expect(find.text('Reserved Coins · 10,000'), findsOneWidget);
+      expect(find.text('Posted balance · 20,100 Coins'), findsOneWidget);
+      expect(find.text('Lifetime-earned Coins · 25,000'), findsOneWidget);
+      await tapLabel(tester, 'Reward History');
+      expect(find.text('No rewards on this page'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tapLabel(tester, 'Voucher Offers');
+      await tapLabel(tester, 'ACADEMIC-SAMPLE');
+      expect(find.text('Voucher redemption unavailable'), findsOneWidget);
+      expect(find.text('Review redemption'), findsNothing);
+      expect(
+        wallet.requests.map((request) => request.method),
+        everyElement(ApiMethod.get),
+      );
+    },
+  );
+
+  testWidgets(
+    'My Vouchers has no collection read and recovers a verified known ID',
+    (tester) async {
+      final wallet = _RoutedWallet()
+        ..respond = (request) {
+          expect(request.uri.path, _requestPath);
+          return _json(200, _ownedRequest(1));
+        };
+      await wallet.open(tester);
+      await tapLabel(tester, 'My Vouchers');
+      expect(find.text('My Vouchers unavailable'), findsOneWidget);
+      expect(wallet.requests.map((request) => request.uri.path), [
+        '$_walletPath/me',
+      ]);
+      await tapLabel(tester, 'Find voucher request');
+      await tester.enterText(find.byType(TextFormField), '../not-an-id');
+      await tapLabel(tester, 'Find request');
+      expect(find.text('Enter a valid request ID.'), findsOneWidget);
+      expect(wallet.requests, hasLength(1));
+      await tester.enterText(
+        find.byType(TextFormField),
+        '  ${_requestId.toUpperCase()}  ',
+      );
+      await tapLabel(tester, 'Find request');
+      expect(find.text('Pending Admin review'), findsOneWidget);
+      expect(find.text('Request ID: $_requestId'), findsOneWidget);
+      expect(find.text('10,000 Coins'), findsOneWidget);
+      expect(find.textContaining('Requested '), findsOneWidget);
+      expect(find.text('Review cancellation'), findsNothing);
+      expect(find.text('Check voucher issuance'), findsNothing);
+      expect(wallet.requests.map((request) => request.uri.path), [
+        '$_walletPath/me',
+        _requestPath,
+      ]);
+    },
+  );
+
+  for (final (status, title) in [
+    (2, 'Approved'),
+    (3, 'Rejected'),
+    (4, 'Cancelled'),
+  ]) {
+    testWidgets('Known request keeps the server $title status', (tester) async {
+      final wallet = _RoutedWallet()
+        ..respond = (request) {
+          expect(request.uri.path, _requestPath);
+          return _json(200, _ownedRequest(status));
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      expect(find.text(title), findsOneWidget);
+      expect(find.textContaining('Decision '), findsOneWidget);
+      expect(
+        find.text('Check voucher issuance'),
+        status == 2 ? findsOneWidget : findsNothing,
+      );
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.text('Review cancellation'), findsNothing);
+    });
+  }
+
+  for (final (status, title) in [
+    (401, 'Session expired'),
+    (403, 'Wallet access denied'),
+    (404, 'Voucher request unavailable'),
+  ]) {
+    testWidgets('Voucher lookup HTTP $status hides the unverified ID', (
+      tester,
+    ) async {
+      final wallet = _RoutedWallet()
+        ..respond = (request) {
+          expect(request.uri.path, _requestPath);
+          return TransportResponse(status, []);
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      expect(find.text(title), findsOneWidget);
+      expect(find.textContaining(_requestId), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Review cancellation'), findsNothing);
+    });
+  }
+
+  testWidgets(
+    'Voucher unavailable, timeout and network errors retry only the same GET',
+    (tester) async {
+      final timeout = Completer<TransportResponse>();
+      var reads = 0;
+      final wallet = _RoutedWallet()
+        ..respond = (request) {
+          expect(request.uri.path, _requestPath);
+          return switch (++reads) {
+            1 => const TransportResponse(503, []),
+            2 => timeout.future,
+            3 => throw const TransportFailure(),
+            _ => _json(200, _ownedRequest(1)),
+          };
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      expect(find.text('Wallet service unavailable'), findsOneWidget);
+      expect(find.textContaining(_requestId), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(find.bySemanticsLabel('Loading voucher request'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pumpAndSettle();
+      expect(find.text('The request timed out. Try again.'), findsOneWidget);
+      timeout.complete(_json(200, _ownedRequest(2)));
+      await tester.pumpAndSettle();
+      expect(find.text('Approved'), findsNothing);
+      await tapLabel(tester, 'Retry');
+      expect(find.text('Check your connection and try again.'), findsOneWidget);
+      await tapLabel(tester, 'Retry');
+      expect(find.text('Pending Admin review'), findsOneWidget);
+      expect(
+        wallet.requests
+            .skip(1)
+            .map((request) => (request.method, request.uri.path)),
+        List.filled(4, (ApiMethod.get, _requestPath)),
+      );
+    },
+  );
+
+  testWidgets(
+    'Issued details show code and QR, then hide both for used status',
+    (tester) async {
+      var issuanceReads = 0;
+      final wallet = _RoutedWallet()
+        ..respond = (request) => switch (request.uri.path) {
+          _requestPath => _json(200, _ownedRequest(2)),
+          '$_requestPath/issued-voucher' => _json(
+            200,
+            ++issuanceReads == 1
+                ? _issuedVoucher
+                : {..._issuedVoucher, 'status': 4, 'usedAtUtc': _date},
+          ),
+          _ => fail('Unexpected Wallet read'),
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      expect(find.byType(QrImageView), findsNothing);
+      await tapLabel(tester, 'Check voucher issuance');
+      expect(find.text('Voucher issued'), findsOneWidget);
+      expect(find.text('Voucher code: SYNTHETIC-CODE'), findsOneWidget);
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(find.text('Protected voucher image unavailable'), findsOneWidget);
+      expect(find.textContaining('protected-image'), findsNothing);
+      await tapLabel(tester, 'Refresh issuance');
+      expect(find.text('Voucher used'), findsOneWidget);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.textContaining('SYNTHETIC-CODE'), findsNothing);
+      expect(wallet.requests.map((request) => request.uri.path), [
+        '$_walletPath/me',
+        _requestPath,
+        '$_requestPath/issued-voucher',
+        '$_requestPath/issued-voucher',
+      ]);
+    },
+  );
+
+  testWidgets(
+    'Approved request with missing issuance keeps voucher credentials hidden',
+    (tester) async {
+      final wallet = _RoutedWallet()
+        ..respond = (request) => switch (request.uri.path) {
+          _requestPath => _json(200, _ownedRequest(2)),
+          '$_requestPath/issued-voucher' => const TransportResponse(404, []),
+          _ => fail('Unexpected Wallet read'),
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      await tapLabel(tester, 'Check voucher issuance');
+      expect(find.text('Voucher issuance unavailable'), findsOneWidget);
+      expect(find.text('Awaiting issuance'), findsNothing);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.textContaining('Voucher code'), findsNothing);
+      expect(wallet.requests, hasLength(3));
+    },
+  );
+
+  testWidgets(
+    'Switching accounts clears private voucher views and ignores late issuance',
+    (tester) async {
+      var issuedReads = 0;
+      final lateIssuance = Completer<TransportResponse>();
+      final wallet = _RoutedWallet()
+        ..respond = (request) => switch (request.uri.path) {
+          _requestPath => _json(200, _ownedRequest(2)),
+          '$_requestPath/issued-voucher' =>
+            ++issuedReads == 1
+                ? _json(200, _issuedVoucher)
+                : lateIssuance.future,
+          _ => fail('Unexpected Wallet read'),
+        };
+      await wallet.open(tester);
+      await _lookup(tester);
+      await tapLabel(tester, 'Check voucher issuance');
+      expect(find.byType(QrImageView), findsOneWidget);
+      final refresh = find.text('Refresh issuance');
+      await tester.ensureVisible(refresh);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(find.bySemanticsLabel('Loading voucher issuance'), findsOneWidget);
+      await wallet.signIn('replacement');
+      lateIssuance.complete(_json(200, _issuedVoucher));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        expect(find.text('Wallet session changed'), findsOneWidget);
+        expect(find.byType(QrImageView), findsNothing);
+        expect(find.textContaining('SYNTHETIC-CODE'), findsNothing);
+        expect(find.textContaining(_requestId), findsNothing);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tapLabel(tester, 'Find voucher request');
+      expect(find.textContaining(_requestId), findsNothing);
+      expect(
+        wallet.requests.where(
+          (r) => r.uri.path.startsWith('$_walletPath/vouchers'),
+        ),
+        hasLength(3),
+      );
+      expect(
+        wallet.requests
+            .where(
+              (r) => r.headers['Authorization'] == 'Bearer replacement-token',
+            )
+            .map((r) => r.uri.path),
+        ['$_walletPath/me'],
+      );
+    },
+  );
+
   testWidgets('balance loads, retries after failure, and shows empty state', (
     tester,
   ) async {
@@ -442,11 +732,111 @@ void main() {
   );
 }
 
+const _walletPath = '/api/mobile/coins-wallet';
+const _requestId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const _offerId = '22222222-2222-3333-4444-555555555555';
+const _requestPath = '$_walletPath/vouchers/requests/$_requestId';
+const _date = '2026-11-21T09:00:00Z';
+const _liveOffer = {
+  'offerId': _offerId,
+  'offerCode': 'ACADEMIC-SAMPLE',
+  'costCoins': 10000,
+  'referenceValueLkr': 100,
+  'validUntilUtc': '2027-06-01T09:00:00Z',
+  'availableStock': 2,
+  'isEligible': true,
+};
+const _issuedVoucher = {
+  'requestId': _requestId,
+  'status': 3,
+  'referenceValueLkr': 100,
+  'voucherCode': 'SYNTHETIC-CODE',
+  'qrPayload': 'synthetic-qr',
+  'sampleImageReference': 'https://example.invalid/protected-image',
+  'issuedAtUtc': _date,
+  'expiresAtUtc': '2027-06-01T09:00:00Z',
+  'usedAtUtc': null,
+};
+
+Map<String, Object?> _ownedRequest(int status) => {
+  'requestId': _requestId,
+  'offerId': _offerId,
+  'ownerUserId': 'owner',
+  'ownerName': 'Synthetic owner',
+  'costCoins': 10000,
+  'status': status,
+  'requestedAtUtc': _date,
+  'decidedAtUtc': status == 1 ? null : _date,
+  'decisionReason': status == 3 ? 'Synthetic review reason' : null,
+};
+
+TransportResponse _json(int status, Object body) =>
+    TransportResponse(status, utf8.encode(jsonEncode(body)));
+
+Future<void> _lookup(WidgetTester tester) async {
+  await tapLabel(tester, 'Find voucher request');
+  await tester.enterText(find.byType(TextFormField), _requestId);
+  await tapLabel(tester, 'Find request');
+}
+
+class _RoutedWallet {
+  final session = SessionController(MemoryCredentialStore());
+  final requests = <TransportRequest>[];
+  late FutureOr<TransportResponse> Function(TransportRequest) respond;
+
+  Future<void> signIn(String id) => session.authenticate(
+    SessionCredential(user: UserRef(id), accessToken: '$id-token'),
+  );
+
+  Future<void> open(WidgetTester tester) async {
+    addTearDown(session.dispose);
+    await signIn('owner');
+    final router = AppRouter((_) {});
+    await tester.pumpWidget(
+      FoundationServices(
+        session: session,
+        api: ApiClient(
+          baseUrl: Uri.https('example.invalid'),
+          tokens: session,
+          transport: FakeTransport((request) async {
+            requests.add(request);
+            expect(request.method, ApiMethod.get);
+            expect(request.body, isNull);
+            expect(
+              request.headers['Authorization'],
+              'Bearer ${session.accessToken}',
+            );
+            if (request.uri.path == '$_walletPath/me') {
+              return _json(200, {
+                'postedCoins': 20100,
+                'reservedCoins': 10000,
+                'spendableCoins': 10100,
+                'lifetimeEarnedCoins': 25000,
+              });
+            }
+            return respond(request);
+          }),
+        ),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) =>
+                  router.destination(context, AppRoutes.wallet),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+}
+
 class _RedemptionRepository implements VoucherRedemptionRepository {
   int creates = 0;
   bool approved = false;
   bool issued = false;
   String? cancelReason;
+  bool missingOnNextRead = false;
 
   @override
   VoucherRedemptionIntent prepareCreate(String offerId) => _Intent(offerId);
@@ -460,21 +850,27 @@ class _RedemptionRepository implements VoucherRedemptionRepository {
   }
 
   @override
-  Future<VoucherRedemptionRequest> readRequest(String requestId) async => (
-    requestId: requestId,
-    offerId: 'test-offer',
-    ownerUserId: 'test-user',
-    ownerName: 'Test User',
-    costCoins: 10000,
-    status: approved
-        ? VoucherRequestStatus.approved
-        : cancelReason == null
-        ? VoucherRequestStatus.pending
-        : VoucherRequestStatus.cancelled,
-    requestedAtUtc: DateTime.utc(2026),
-    decidedAtUtc: null,
-    decisionReason: cancelReason,
-  );
+  Future<VoucherRedemptionRequest> readRequest(String requestId) async {
+    if (missingOnNextRead) {
+      missingOnNextRead = false;
+      throw const ApiException(ApiError.notFound);
+    }
+    return (
+      requestId: requestId,
+      offerId: 'test-offer',
+      ownerUserId: 'test-user',
+      ownerName: 'Test User',
+      costCoins: 10000,
+      status: approved
+          ? VoucherRequestStatus.approved
+          : cancelReason == null
+          ? VoucherRequestStatus.pending
+          : VoucherRequestStatus.cancelled,
+      requestedAtUtc: DateTime.utc(2026),
+      decidedAtUtc: null,
+      decisionReason: cancelReason,
+    );
+  }
 
   @override
   Future<VoucherRedemptionRequest> cancel(String requestId, String reason) {

@@ -22,9 +22,11 @@ class AuthFlow extends StatefulWidget {
   final VoidCallback? onSignedIn;
   final String? signInNotice;
 
-  /// Returns false when remote revocation failed but local clearing succeeded.
-  /// A local storage failure propagates so the caller can retry clearing.
+  /// Returns false when remote revocation fails.
+  /// Clears the originating session if still current. A storage failure
+  /// propagates so the caller can retry clearing.
   static Future<bool> logout(IdentityApi api, SessionController session) async {
+    final originatingSession = session.state;
     if (session.accessToken == null) {
       await session.clear();
       return true;
@@ -35,7 +37,9 @@ class AuthFlow extends StatefulWidget {
     } on ApiException {
       return false;
     } finally {
-      await session.clear();
+      if (identical(session.state, originatingSession)) {
+        await session.clear();
+      }
     }
   }
 

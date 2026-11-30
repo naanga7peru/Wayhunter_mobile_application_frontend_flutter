@@ -11,6 +11,7 @@ const createGameRoute = 'games.create';
 const playGameRoute = 'games.play';
 const gameDetailsRoute = 'games.details';
 const myGameAttemptsRoute = 'games.myAttempts';
+const gameAttemptPreviewRoute = 'games.attemptPreview';
 
 class GameZoneScreen extends StatelessWidget {
   const GameZoneScreen({super.key});
@@ -30,9 +31,9 @@ class GameZoneScreen extends StatelessWidget {
             ),
             const WayhunterHeader(
               title: 'Game Zone',
-              subtitle:
-                  'Discover games, build your own, or revisit your history.',
+              subtitle: 'Discover published games and revisit your history.',
             ),
+            const Text('Demo only. New game drafts stay in this session.'),
             WayhunterButton.primary(
               label: 'Create Game',
               onPressed: () =>

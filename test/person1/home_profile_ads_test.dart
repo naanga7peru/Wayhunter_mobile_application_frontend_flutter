@@ -432,7 +432,7 @@ void main() {
   );
 
   test(
-    'ad adapter uses the exact bearer query and filters ineligible and unsafe assets',
+    'ad adapter filters ineligible placements and strips unsafe URLs',
     () async {
       final h = _Harness();
       await h.session.authenticate(_Harness.credential);
@@ -454,8 +454,9 @@ void main() {
       expect(request.uri.path, _ads);
       expect(request.uri.queryParameters, {'placement': 'HomeBanner'});
       expect(request.headers['Authorization'], 'Bearer synthetic-owner');
-      expect(ads, hasLength(2));
-      expect(ads.first.imageUrl.host, 'images.example.invalid');
+      expect(ads, hasLength(5));
+      expect(ads.first.imageUrl?.host, 'images.example.invalid');
+      expect(ads.skip(1).take(3).map((ad) => ad.imageUrl), everyElement(null));
       expect(ads.first.destinationUrl?.host, 'www.example.invalid');
       expect(ads.last.destinationUrl, isNull);
       expect(ads.first.startAtUtc.isUtc, isTrue);

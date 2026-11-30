@@ -1,10 +1,9 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/features/memories/data/trip_memories_api.dart';
+import 'package:wayhunter_mobile/features/memories/data/trip_memory_create_recovery.dart';
 import 'package:wayhunter_mobile/features/memories/domain/trip_memory.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_plan_widgets.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
@@ -47,6 +46,7 @@ class TripMemoriesScreen extends StatefulWidget {
 class _TripMemoriesScreenState extends State<TripMemoriesScreen> {
   late Future<List<TripMemory>> _memories;
   Object? _loadError;
+  bool _openingCreate = false;
 
   @override
   void initState() {
@@ -64,13 +64,24 @@ class _TripMemoriesScreenState extends State<TripMemoriesScreen> {
     }
   }
 
-  void _reload() => setState(() => _memories = _load());
+  void _reload() {
+    final memories = _load();
+    setState(() {
+      _memories = memories;
+    });
+  }
 
   Future<void> _create() async {
-    final created = await Navigator.of(
-      context,
-    ).pushNamed<bool>(tripMemoryCreateRoute, arguments: widget.plan);
-    if (created == true && mounted) _reload();
+    if (_openingCreate) return;
+    _openingCreate = true;
+    try {
+      final created = await Navigator.of(
+        context,
+      ).pushNamed<bool>(tripMemoryCreateRoute, arguments: widget.plan);
+      if (created == true && mounted) _reload();
+    } finally {
+      _openingCreate = false;
+    }
   }
 
   @override
@@ -153,11 +164,11 @@ class TripMemoryCreateScreen extends StatefulWidget {
   const TripMemoryCreateScreen({
     super.key,
     required this.plan,
-    required this.api,
+    required this.recovery,
   });
 
   final TripPlanRef plan;
-  final TripMemoriesApi api;
+  final TripMemoryCreateRecovery recovery;
 
   @override
   State<TripMemoryCreateScreen> createState() => _TripMemoryCreateScreenState();
@@ -166,9 +177,18 @@ class TripMemoryCreateScreen extends StatefulWidget {
 class _TripMemoryCreateScreenState extends State<TripMemoryCreateScreen> {
   final _formKey = GlobalKey<FormState>();
   final _caption = TextEditingController();
-  ({String id, String caption})? _pendingSave;
+  PendingMemoryCreate? _pendingSave;
   ApiException? _error;
-  bool _busy = false;
+  bool _busy = true;
+  bool _storageFailed = false;
+  bool _confirmed = false;
+  bool _confirmedWithPendingCleanup = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reloadPending();
+  }
 
   @override
   void dispose() {
@@ -176,35 +196,73 @@ class _TripMemoryCreateScreenState extends State<TripMemoryCreateScreen> {
     super.dispose();
   }
 
+  bool get _isCurrent => mounted && widget.recovery.api.isCurrentAccount;
+
+  Future<void> _restorePending() async {
+    try {
+      final pending = await widget.recovery.restore(widget.plan.id);
+      if (!_isCurrent) return;
+      _storageFailed = false;
+      if (pending != null) {
+        _caption.text = pending.caption;
+      } else if (_pendingSave != null) {
+        _caption.clear();
+      }
+      _pendingSave = pending;
+    } on MemoryRecoveryStorageException {
+      if (_isCurrent) _storageFailed = true;
+    } on ApiException catch (error) {
+      if (_isCurrent) _error = error;
+    }
+  }
+
+  Future<void> _reloadPending() async {
+    await _restorePending();
+    if (_isCurrent) setState(() => _busy = false);
+  }
+
+  void _retryStorage() {
+    if (_busy || !_isCurrent) return;
+    setState(() => _busy = true);
+    _reloadPending();
+  }
+
   Future<void> _save() async {
-    if (_busy || !_formKey.currentState!.validate()) return;
-    final retrying = _pendingSave != null;
+    if (_busy ||
+        _storageFailed ||
+        _confirmed ||
+        !_isCurrent ||
+        !_formKey.currentState!.validate()) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
-      _pendingSave ??= (id: _newOperationId(), caption: _caption.text.trim());
     });
-    final pending = _pendingSave!;
     try {
-      await widget.api.create(
+      final cleared = await widget.recovery.save(
         widget.plan.id,
-        operationId: pending.id,
-        caption: pending.caption,
+        caption: _caption.text.trim(),
+        retry: _pendingSave,
       );
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(true);
-      }
+      if (!_isCurrent) return;
+      _confirmed = true;
+      _confirmedWithPendingCleanup = !cleared;
+      if (cleared) _closeSaved();
+    } on MemoryRecoveryStorageException {
+      if (_isCurrent) _storageFailed = true;
     } on ApiException catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error;
-          if (!retrying && error.kind == ApiError.rejected) {
-            _pendingSave = null;
-          }
-        });
-      }
+      if (!_isCurrent) return;
+      _error = error;
+      await _restorePending();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (_isCurrent) setState(() => _busy = false);
+    }
+  }
+
+  void _closeSaved() {
+    if (_isCurrent && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop(true);
     }
   }
 
@@ -216,7 +274,8 @@ class _TripMemoryCreateScreenState extends State<TripMemoryCreateScreen> {
         key: _formKey,
         child: TextFormField(
           controller: _caption,
-          readOnly: _pendingSave != null,
+          readOnly:
+              _busy || _pendingSave != null || _storageFailed || _confirmed,
           maxLength: 1000,
           maxLines: 5,
           decoration: const InputDecoration(
@@ -234,18 +293,48 @@ class _TripMemoryCreateScreenState extends State<TripMemoryCreateScreen> {
         message:
             'This backend has no configured private media store or upload provider. No media upload will be attempted.',
       ),
-      if (_error case final error?)
-        WayhunterErrorView(
+      if (_confirmedWithPendingCleanup)
+        const Text(
+          'Memory saved. The device could not clear its recovery record. If it reappears, Retry verifies the same save.',
+        )
+      else if (_storageFailed)
+        WayhunterUnavailableView(
+          title: 'Memory recovery storage unavailable',
+          message: 'Restore secure storage access before saving or retrying.',
+          action: WayhunterButton.primary(
+            label: 'Retry',
+            onPressed: _busy ? null : _retryStorage,
+          ),
+        )
+      else if (_error case final error?)
+        WayhunterUnavailableView(
           title: 'Memory was not confirmed',
           message: _pendingSave == null
               ? _memoryError(error)
               : '${_memoryError(error)} Retrying sends the same note and operation.',
-          onRetry: _save,
+          action: _pendingSave == null
+              ? null
+              : WayhunterButton.primary(
+                  label: 'Retry',
+                  onPressed: _busy ? null : _save,
+                ),
+        )
+      else if (_pendingSave != null)
+        WayhunterUnavailableView(
+          title: 'Memory save pending',
+          message: 'Retry sends the same note and operation.',
+          action: WayhunterButton.primary(
+            label: 'Retry',
+            onPressed: _busy ? null : _save,
+          ),
         ),
-      WayhunterButton.primary(
-        label: _busy ? 'Saving…' : 'Save private memory',
-        onPressed: _busy ? null : _save,
-      ),
+      if (_confirmed)
+        WayhunterButton.primary(label: 'Done', onPressed: _closeSaved)
+      else if (_pendingSave == null && !_storageFailed)
+        WayhunterButton.primary(
+          label: _busy ? 'Please wait…' : 'Save private memory',
+          onPressed: _busy ? null : _save,
+        ),
     ],
   );
 }
@@ -354,14 +443,4 @@ class _TripMemoryDetailsScreenState extends State<TripMemoryDetailsScreen> {
       ),
     ],
   );
-}
-
-String _newOperationId() {
-  final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final hex = bytes
-      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-      .join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }

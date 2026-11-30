@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
+import 'package:wayhunter_mobile/features/games/data/game_preview_drafts.dart';
 import 'package:wayhunter_mobile/features/games/presentation/game_navigation.dart';
 import 'package:wayhunter_mobile/features/games/domain/games_reader.dart';
 
@@ -11,10 +13,16 @@ export 'package:wayhunter_mobile/features/games/domain/games_reader.dart'
     show CreatedGameSummary, GameCreationStatus;
 
 class MyGamesScreen extends StatefulWidget {
-  const MyGamesScreen({super.key, this.loadHistory, this.enableDemo = false});
+  const MyGamesScreen({
+    super.key,
+    this.loadHistory,
+    this.enableDemo = false,
+    this.previewDrafts,
+  });
 
   final Future<List<CreatedGameSummary>> Function()? loadHistory;
   final bool enableDemo;
+  final GamePreviewDrafts? previewDrafts;
 
   @override
   State<MyGamesScreen> createState() => _MyGamesScreenState();
@@ -67,10 +75,7 @@ class _MyGamesScreenState extends State<MyGamesScreen> {
               return const WayhunterLoadingView(label: 'Loading games');
             }
             if (snapshot.hasError) {
-              return WayhunterErrorView(
-                title: 'Could not load games',
-                onRetry: () => setState(() => _history = null),
-              );
+              return _historyError(snapshot.error!);
             }
             final games = snapshot.requireData;
             if (games.isEmpty) {
@@ -101,8 +106,61 @@ class _MyGamesScreenState extends State<MyGamesScreen> {
                 )
               : null,
         ),
+      if (widget.previewDrafts case final workspace? when !_showDemo)
+        WayhunterSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const WayhunterHeader(
+                title: 'Demo drafts',
+                subtitle: 'Available for this session only.',
+              ),
+              if (workspace.drafts.isEmpty)
+                const Text('No demo game drafts yet.'),
+              for (final draft in workspace.drafts)
+                ListTile(
+                  title: Text(draft.input.title),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openDraft(draft),
+                ),
+            ],
+          ),
+        ),
     ],
   );
+
+  Future<void> _openDraft(GamePreviewDraft draft) async {
+    await Navigator.of(
+      context,
+    ).pushNamed<void>(createGameRoute, arguments: draft);
+    if (mounted) setState(() {});
+  }
+
+  Widget _historyError(Object error) => switch (error) {
+    ApiException(kind: ApiError.unauthorized) => const WayhunterUnavailableView(
+      title: 'Session expired',
+      message: 'Sign in again to view your games.',
+    ),
+    ApiException(kind: ApiError.forbidden) => const WayhunterUnavailableView(
+      title: 'Game history access denied',
+    ),
+    ApiException(kind: ApiError.notFound) => const WayhunterUnavailableView(
+      title: 'Game history unavailable',
+    ),
+    _ => WayhunterErrorView(
+      title: 'Could not load games',
+      message: switch (error) {
+        ApiException(kind: ApiError.network || ApiError.timeout) =>
+          'Check your connection and try again.',
+        ApiException(kind: ApiError.unavailable) ||
+        ApiException(
+          statusCode: 503,
+        ) => 'The Games service is unavailable right now.',
+        _ => null,
+      },
+      onRetry: () => setState(() => _history = null),
+    ),
+  };
 }
 
 class _GameHistoryCard extends StatelessWidget {

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:wayhunter_mobile/app/bootstrap/foundation_services.dart';
 import 'package:wayhunter_mobile/app/router/app_routes.dart';
-import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
+import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
+import 'package:wayhunter_mobile/features/hunter/data/hunter_preview_drafts.dart';
 import 'package:wayhunter_mobile/features/hunter/domain/hunter_history.dart';
 import 'package:wayhunter_mobile/features/profile/presentation/account_read_panel.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
@@ -38,7 +39,7 @@ class HunterHomeScreen extends StatelessWidget {
             const WayhunterHeader(
               title: 'Location Hunter',
               subtitle:
-                  'Suggest a place and follow its verification in My Hunts.',
+                  'Browse approved places and check submission status in My Hunts.',
             ),
             const Align(
               alignment: AlignmentDirectional.centerStart,
@@ -46,6 +47,7 @@ class HunterHomeScreen extends StatelessWidget {
                 label: 'Current district unavailable',
               ),
             ),
+            const Text('Demo only. New place drafts stay in this session.'),
             WayhunterButton.primary(
               label: 'Add New Place',
               onPressed: () =>
@@ -91,133 +93,19 @@ class HunterHomeScreen extends StatelessWidget {
   );
 }
 
-class AddNewPlaceScreen extends StatefulWidget {
-  const AddNewPlaceScreen({super.key});
-
-  @override
-  State<AddNewPlaceScreen> createState() => _AddNewPlaceScreenState();
-}
-
-class _AddNewPlaceScreenState extends State<AddNewPlaceScreen> {
-  final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _description = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _description.dispose();
-    super.dispose();
-  }
-
-  void _review() {
-    if (!validatePerson2Draft(_form.currentState!)) return;
-    FocusScope.of(context).unfocus();
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => WayhunterPageScaffold(
-          appBar: AppBar(),
-          body: Person2Content(
-            children: [
-              const WayhunterHeader(
-                title: 'Review place details',
-                subtitle: 'This draft is local to this screen session.',
-              ),
-              WayhunterSurfaceCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _name.text.trim(),
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: WayhunterLayout.small),
-                    Text(_description.text.trim()),
-                  ],
-                ),
-              ),
-              const _EvidenceRequirements(),
-              const WayhunterButton.primary(
-                label: 'Submit for review',
-                onPressed: null,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Form(
-    key: _form,
-    child: Person2Content(
-      children: [
-        const WayhunterHeader(
-          title: 'Add New Place',
-          subtitle: 'Enter the place details before adding live evidence.',
-        ),
-        Person2DraftField(
-          label: 'Place name',
-          hint: 'Enter the name visitors would look for',
-          controller: _name,
-          validator: (value) =>
-              (value ?? '').trim().isEmpty ? 'Enter a place name.' : null,
-        ),
-        Person2DraftField(
-          label: 'Description',
-          hint: 'Describe what visitors will find there',
-          maxLines: 5,
-          textInputAction: TextInputAction.newline,
-          controller: _description,
-          keyboardType: TextInputType.multiline,
-          validator: (value) =>
-              (value ?? '').trim().isEmpty ? 'Enter a description.' : null,
-        ),
-        const _EvidenceRequirements(),
-        const _HunterDeviceChecks(),
-        WayhunterButton.primary(
-          label: 'Review place details',
-          onPressed: _review,
-        ),
-      ],
-    ),
-  );
-}
-
-class _EvidenceRequirements extends StatelessWidget {
-  const _EvidenceRequirements();
-
-  @override
-  Widget build(BuildContext context) => const WayhunterSurfaceCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        WayhunterHeader(title: 'Location and evidence'),
-        SizedBox(height: WayhunterLayout.medium),
-        Text('Current district and live GPS: Unavailable'),
-        Text('Guided 360° video: Unavailable'),
-        Text('Live photo: Unavailable'),
-        SizedBox(height: WayhunterLayout.medium),
-        Text(
-          'Submission requires verified location, live evidence and a connected review service.',
-        ),
-      ],
-    ),
-  );
-}
-
 class MyHuntsScreen extends StatefulWidget {
   const MyHuntsScreen({
     super.key,
     required this.history,
     this.demoHistory,
     this.readStatus,
+    this.previewDrafts,
   });
 
   final HunterHistory history;
   final HunterHistory? demoHistory;
   final Future<HuntSummary> Function(String)? readStatus;
+  final HunterPreviewDrafts? previewDrafts;
 
   @override
   State<MyHuntsScreen> createState() => _MyHuntsScreenState();
@@ -285,9 +173,10 @@ class _MyHuntsScreenState extends State<MyHuntsScreen> {
             );
           }
           if (snapshot.hasError) {
-            return WayhunterErrorView(
-              title: 'Could not load hunts',
-              onRetry: () => _load(demo: _demo),
+            return _huntReadError(
+              snapshot.error!,
+              () => _load(demo: _demo),
+              'Could not load hunts',
             );
           }
           final hunts = snapshot.requireData;
@@ -318,8 +207,35 @@ class _MyHuntsScreenState extends State<MyHuntsScreen> {
           );
         },
       ),
+      if (widget.previewDrafts case final workspace? when !_demo)
+        WayhunterSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const WayhunterHeader(
+                title: 'Demo drafts',
+                subtitle: 'Available for this session only.',
+              ),
+              if (workspace.drafts.isEmpty) const Text('No demo drafts yet.'),
+              for (final draft in workspace.drafts)
+                ListTile(
+                  title: Text(draft.input.placeName),
+                  subtitle: Text(draft.input.claimedDistrict),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openPreview(draft),
+                ),
+            ],
+          ),
+        ),
     ],
   );
+
+  Future<void> _openPreview(HunterPreviewDraft draft) async {
+    await Navigator.of(
+      context,
+    ).pushNamed<void>(hunterAddNewPlaceRoute, arguments: draft);
+    if (mounted) setState(() {});
+  }
 
   void _openDetails(HuntSummary hunt) {
     final demo = _demo;
@@ -341,6 +257,8 @@ class _MyHuntsScreenState extends State<MyHuntsScreen> {
             label: 'hunt status',
             load: () => readStatus(hunt.id!),
             content: _HuntDetails.new,
+            errorBuilder: (error, retry) =>
+                _huntReadError(error, retry, 'Could not load hunt status'),
           )
         else
           _HuntDetails(hunt),
@@ -354,7 +272,9 @@ class _MyHuntsScreenState extends State<MyHuntsScreen> {
               ? details
               : ListenableBuilder(
                   listenable: session,
-                  builder: (_, _) => identical(state, session.state)
+                  builder: (_, _) =>
+                      identical(state, session.state) &&
+                          !session.currentSessionRejected
                       ? details
                       : const WayhunterUnavailableView(
                           title: 'Hunt status unavailable',
@@ -365,6 +285,32 @@ class _MyHuntsScreenState extends State<MyHuntsScreen> {
     );
   }
 }
+
+Widget _huntReadError(Object error, VoidCallback retry, String title) =>
+    switch (error) {
+      ApiException(kind: ApiError.unauthorized) =>
+        const WayhunterUnavailableView(
+          title: 'Session expired',
+          message: 'Sign in again to view your hunts.',
+        ),
+      ApiException(kind: ApiError.forbidden) => const WayhunterUnavailableView(
+        title: 'Hunt access denied',
+      ),
+      ApiException(kind: ApiError.notFound) => const WayhunterUnavailableView(
+        title: 'Hunt unavailable',
+      ),
+      _ => WayhunterErrorView(
+        title: title,
+        message: switch (error) {
+          ApiException(kind: ApiError.network || ApiError.timeout) =>
+            'Check your connection and try again.',
+          ApiException(kind: ApiError.server || ApiError.unavailable) =>
+            'The Hunter service is unavailable right now.',
+          _ => null,
+        },
+        onRetry: retry,
+      ),
+    };
 
 class _HuntDetails extends StatelessWidget {
   const _HuntDetails(this.hunt);
@@ -413,100 +359,4 @@ class _HuntStatusIndicator extends StatelessWidget {
     };
     return WayhunterStatusIndicator(label: label, tone: tone);
   }
-}
-
-class _HunterDeviceChecks extends StatefulWidget {
-  const _HunterDeviceChecks();
-
-  @override
-  State<_HunterDeviceChecks> createState() => _HunterDeviceChecksState();
-}
-
-class _HunterDeviceChecksState extends State<_HunterDeviceChecks> {
-  bool _busy = false;
-  String? _message;
-
-  Future<void> _capture({
-    required DevicePermission permission,
-    required String label,
-    required Future<Object> Function(FoundationServices) read,
-  }) async {
-    final services = context
-        .getInheritedWidgetOfExactType<FoundationServices>();
-    if (services == null) {
-      setState(() => _message = '$label is unavailable on this device.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _message = null;
-    });
-    try {
-      var access = await services.permissions.check(permission);
-      if (!mounted) return;
-      if (access == DevicePermissionStatus.denied) {
-        access = await services.permissions.request(permission);
-      }
-      if (!mounted) return;
-      if (access != DevicePermissionStatus.granted) {
-        _message = switch (access) {
-          DevicePermissionStatus.denied => '$label permission denied.',
-          DevicePermissionStatus.permanentlyDenied =>
-            '$label permission blocked. Check device settings.',
-          _ => '$label is unavailable on this device.',
-        };
-        return;
-      }
-      await read(services);
-      _message = '$label captured. Verification and upload are unavailable.';
-    } catch (_) {
-      _message = 'Could not capture $label. Try again.';
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: WayhunterLayout.small,
-    children: [
-      const Text(
-        'District validation, nearby duplicate review and restricted-place checks are unavailable.',
-      ),
-      const Text(
-        'For guided 360° evidence, record one slow full turn from a safe position.',
-      ),
-      if (_message case final message?)
-        Semantics(liveRegion: true, child: Text(message)),
-      if (_busy)
-        const WayhunterLoadingView(label: 'Waiting for device')
-      else ...[
-        WayhunterButton.secondary(
-          label: 'Get current location',
-          onPressed: () => _capture(
-            permission: DevicePermission.location,
-            label: 'GPS location',
-            read: (services) => services.location.read(),
-          ),
-        ),
-        WayhunterButton.secondary(
-          label: 'Record guided 360° video',
-          onPressed: () => _capture(
-            permission: DevicePermission.camera,
-            label: 'Live video',
-            read: (services) => services.capture.recordVideo(),
-          ),
-        ),
-        WayhunterButton.secondary(
-          label: 'Take live photo',
-          onPressed: () => _capture(
-            permission: DevicePermission.camera,
-            label: 'Live photo',
-            read: (services) => services.capture.takePhoto(),
-          ),
-        ),
-      ],
-    ],
-  );
 }

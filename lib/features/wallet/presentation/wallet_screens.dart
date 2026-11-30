@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:wayhunter_mobile/app/bootstrap/foundation_services.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
+import 'package:wayhunter_mobile/core/network/api_dto.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
@@ -161,28 +162,22 @@ class _WalletHomeState extends State<_WalletHome> {
                   )
                 : _Offers(demo: widget.demo, balance: _balance),
           );
-          if (mounted) _retry();
+          if (mounted && widget.allowRedemptionMutations) _retry();
         },
       ),
       _WalletLink(
         title: 'My Vouchers',
         icon: Icons.card_giftcard_outlined,
-        onTap: () => _open(context, _MyVouchers(demo: widget.demo)),
+        onTap: () => _open(
+          context,
+          _MyVouchers(demo: widget.demo, redemption: widget.redemption),
+        ),
       ),
       if (widget.redemption case final redemption?)
         _WalletLink(
           title: 'Find voucher request',
           icon: Icons.search,
-          onTap: () async {
-            await _open(
-              context,
-              _VoucherLookup(
-                repository: redemption,
-                allowCancellation: widget.allowRedemptionMutations,
-              ),
-            );
-            if (mounted) _retry();
-          },
+          onTap: () => _open(context, _VoucherLookup(repository: redemption)),
         ),
       if (!widget.demo && kDebugMode)
         WayhunterButton.secondary(
@@ -200,57 +195,106 @@ class _WalletRead<T> extends StatefulWidget {
     required this.label,
     required this.read,
     required this.content,
+    this.initialData,
+    this.refreshLabel,
+    this.notFoundTitle,
+    this.notFoundMessage,
   });
 
   final String label;
   final Future<T> Function() read;
   final Widget Function(T) content;
+  final T? initialData;
+  final String? refreshLabel;
+  final String? notFoundTitle;
+  final String? notFoundMessage;
 
   @override
   State<_WalletRead<T>> createState() => _WalletReadState<T>();
 }
 
 class _WalletReadState<T> extends State<_WalletRead<T>> {
-  late Future<T> _result = widget.read();
+  late Future<AsyncSnapshot<T>> _result = _load(initial: widget.initialData);
+  bool _loading = false;
+
+  Future<AsyncSnapshot<T>> _load({T? initial}) async {
+    _loading = true;
+    try {
+      return AsyncSnapshot.withData(
+        ConnectionState.done,
+        initial ?? await widget.read(),
+      );
+    } catch (error, stack) {
+      return AsyncSnapshot.withError(ConnectionState.done, error, stack);
+    } finally {
+      _loading = false;
+    }
+  }
 
   void _retry() {
-    final result = widget.read();
+    if (!mounted || _loading) return;
+    final result = _load();
     setState(() {
       _result = result;
     });
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<T>(
+  Widget build(BuildContext context) => FutureBuilder<AsyncSnapshot<T>>(
+    key: ObjectKey(_result),
     future: _result,
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
+    builder: (context, response) {
+      final snapshot = response.data;
+      if (snapshot == null) {
         return WayhunterLoadingView(label: 'Loading ${widget.label}');
       }
       if (snapshot.hasError) {
-        final error = snapshot.error;
-        final message = switch (error) {
+        return switch (snapshot.error) {
           ApiException(kind: ApiError.unauthorized) =>
-            'An authenticated mobile session is required.',
-          ApiException(kind: ApiError.forbidden) => 'The server denied access.',
-          _ => null,
-        };
-        if (error is ApiException && error.kind == ApiError.unavailable) {
-          return WayhunterUnavailableView(
-            title: '${widget.label} unavailable',
+            const WayhunterUnavailableView(
+              title: 'Session expired',
+              message: 'Sign in again to access your Wallet.',
+            ),
+          ApiException(kind: ApiError.forbidden) =>
+            const WayhunterUnavailableView(title: 'Wallet access denied'),
+          ApiException(kind: ApiError.notFound) => WayhunterUnavailableView(
+            title: widget.notFoundTitle ?? '${widget.label} unavailable',
+            message: widget.notFoundMessage,
+          ),
+          ApiException(kind: ApiError.unavailable) ||
+          ApiException(statusCode: 503) => WayhunterUnavailableView(
+            title: 'Wallet service unavailable',
             action: WayhunterButton.secondary(
               label: 'Retry',
               onPressed: _retry,
             ),
-          );
-        }
-        return WayhunterErrorView(
-          title: 'Could not load ${widget.label}',
-          message: message,
-          onRetry: _retry,
-        );
+          ),
+          final error => WayhunterErrorView(
+            title: 'Could not load ${widget.label}',
+            message: switch (error) {
+              ApiException(kind: ApiError.network) =>
+                'Check your connection and try again.',
+              ApiException(kind: ApiError.timeout) =>
+                'The request timed out. Try again.',
+              ApiException(kind: ApiError.invalidResponse) =>
+                'The Wallet service returned unexpected data.',
+              _ => null,
+            },
+            onRetry: _retry,
+          ),
+        };
       }
-      return widget.content(snapshot.data as T);
+      final content = widget.content(snapshot.data as T);
+      final refresh = widget.refreshLabel;
+      if (refresh == null) return content;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: WayhunterLayout.small,
+        children: [
+          content,
+          WayhunterButton.secondary(label: refresh, onPressed: _retry),
+        ],
+      );
     },
   );
 }
@@ -625,9 +669,10 @@ class _OfferDetails extends StatelessWidget {
 }
 
 class _MyVouchers extends StatelessWidget {
-  const _MyVouchers({required this.demo});
+  const _MyVouchers({required this.demo, this.redemption});
 
   final bool demo;
+  final VoucherRedemptionRepository? redemption;
 
   @override
   Widget build(BuildContext context) => _WalletPage(
@@ -635,9 +680,17 @@ class _MyVouchers extends StatelessWidget {
     demo: demo,
     children: [
       if (!demo)
-        const WayhunterUnavailableView(
+        WayhunterUnavailableView(
           title: 'My Vouchers unavailable',
-          message: 'Voucher and redemption history is unavailable.',
+          message: redemption == null
+              ? 'Voucher history is unavailable.'
+              : 'Voucher history is unavailable. You can check a known request ID.',
+        ),
+      if (redemption case final repository? when !demo)
+        _WalletLink(
+          title: 'Find voucher request',
+          icon: Icons.search,
+          onTap: () => _open(context, _VoucherLookup(repository: repository)),
         ),
       if (demo)
         for (final status in RedemptionStatus.values)
@@ -722,6 +775,7 @@ class _RedemptionDetailsState extends State<_RedemptionDetails> {
 }
 
 Future<void> _open(BuildContext context, Widget page) {
+  if (ModalRoute.of(context)?.isCurrent == false) return Future.value();
   final session = context
       .getInheritedWidgetOfExactType<FoundationServices>()
       ?.session;
@@ -732,14 +786,18 @@ Future<void> _open(BuildContext context, Widget page) {
           ? page
           : ListenableBuilder(
               listenable: session,
-              builder: (context, _) => identical(session.state, openingState)
+              builder: (context, _) =>
+                  identical(session.state, openingState) &&
+                      !session.currentSessionRejected
                   ? page
-                  : const _WalletPage(
+                  : _WalletPage(
                       title: 'Wallet',
                       demo: false,
                       children: [
                         WayhunterUnavailableView(
-                          title: 'Wallet session changed',
+                          title: session.currentSessionRejected
+                              ? 'Session expired'
+                              : 'Wallet session changed',
                         ),
                       ],
                     ),

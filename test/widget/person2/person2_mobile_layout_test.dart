@@ -21,7 +21,7 @@ void main() {
       await _open(tester, hunterAddNewPlaceRoute);
       await _tap(tester, 'Review place details');
       expect(find.text('Enter a place name.'), findsOneWidget);
-      expect(find.text('Enter a description.'), findsOneWidget);
+      expect(find.text('Enter a district.'), findsOneWidget);
 
       expect(find.text('Enter a place name.').hitTestable(), findsOneWidget);
 
@@ -35,17 +35,19 @@ void main() {
         'TextInputAction.newline',
       );
 
+      await _enter(tester, 'Claimed district', 'Test district');
+      await _enter(tester, 'Latitude', '7.1');
+      await _enter(tester, 'Longitude', '80.1');
       await _tap(tester, 'Review place details');
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(find.text('Coastal lookout'), findsOneWidget);
-      final submit = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Submit for review'),
-      );
-      expect(submit.onPressed, isNull);
+      expect(find.text('Save demo draft'), findsOneWidget);
+      expect(find.text('Preview submission'), findsNothing);
       await _back(tester);
       expect(find.text('Coastal lookout'), findsOneWidget);
       expect(find.text('A lookout above the walking trail.'), findsOneWidget);
+      expect(find.text('80.1'), findsOneWidget);
     },
   );
 
@@ -78,7 +80,6 @@ void main() {
     await _open(tester, createGameRoute);
     await _enter(tester, 'Game title', 'Trail puzzle');
     await _enter(tester, 'Description', 'Find the landmarks along the trail.');
-    await _enter(tester, 'District', 'Galle');
     await _enter(tester, 'Play duration (minutes)', '0');
     expect(
       tester.testTextInput.setClientArgs?['inputType']['name'],

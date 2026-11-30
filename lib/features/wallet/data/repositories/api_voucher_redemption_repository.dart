@@ -64,6 +64,8 @@ class ApiVoucherRedemptionRepository implements VoucherRedemptionRepository {
   bool get _isCurrent =>
       identical(_session.state, _boundSession) &&
       _boundSession.status == SessionStatus.authenticated &&
+      _boundSession.user != null &&
+      !_session.currentSessionRejected &&
       _session.accessToken != null;
 
   void _requireSession() {
@@ -71,7 +73,9 @@ class ApiVoucherRedemptionRepository implements VoucherRedemptionRepository {
   }
 
   void _requireMutations() {
-    if (!_mutationsEnabled) throw const VoucherMutationsDisabled();
+    if (kReleaseMode || !_mutationsEnabled) {
+      throw const VoucherMutationsDisabled();
+    }
     _requireSession();
   }
 
@@ -254,6 +258,7 @@ class ApiVoucherRedemptionRepository implements VoucherRedemptionRepository {
         path,
         jsonBody: body,
         requiresSession: true,
+        expectedSuccessStatus: 200,
       );
       if (response is! Map<String, dynamic>) throw _invalid;
       return response;

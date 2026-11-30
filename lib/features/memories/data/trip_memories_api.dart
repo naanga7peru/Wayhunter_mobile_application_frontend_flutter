@@ -1,23 +1,19 @@
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
+import 'package:wayhunter_mobile/core/network/session_api.dart';
 import 'package:wayhunter_mobile/features/memories/domain/trip_memory.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
 
 class TripMemoriesApi {
-  TripMemoriesApi(this._api, this._session)
-    : _token = _session.accessToken,
-      _owner = _session.state.user?.id;
+  TripMemoriesApi(ApiClient api, this._controller)
+    : _session = SessionApi(api, _controller);
 
-  final ApiClient _api;
-  final SessionController _session;
-  final String? _token;
-  final String? _owner;
+  final SessionController _controller;
+  final SessionApi _session;
 
+  String? get owner => _session.owner;
   bool get isCurrentAccount =>
-      _token != null &&
-      _owner != null &&
-      _session.accessToken == _token &&
-      _session.state.user?.id == _owner;
+      _session.isCurrent && !_controller.currentSessionRejected;
 
   Future<List<TripMemory>> list(String tripId) async {
     final response = await _request(ApiMethod.get, tripId, []);
@@ -45,7 +41,7 @@ class TripMemoriesApi {
         (tripStopId != null && !isMemoryGuid(tripStopId))) {
       throw const ApiException(ApiError.notFound);
     }
-    return _decode(
+    final memory = _decode(
       await _request(ApiMethod.post, tripId, [], {
         'operationId': operationId,
         'tripStopId': tripStopId,
@@ -54,6 +50,12 @@ class TripMemoriesApi {
       }),
       expectedTripId: tripId,
     );
+    if (memory.caption != caption.trim() ||
+        memory.tripStopId?.toLowerCase() != tripStopId?.toLowerCase() ||
+        memory.visibility != TripMemoryVisibility.private) {
+      throw const ApiException(ApiError.invalidResponse);
+    }
+    return memory;
   }
 
   Future<void> delete(String tripId, String memoryId) async {
@@ -70,11 +72,11 @@ class TripMemoriesApi {
     if (!isTripPlanId(tripId) || tail.any((id) => !isMemoryGuid(id))) {
       throw const ApiException(ApiError.notFound);
     }
-    final result = await _api.request(
+    final result = await _session.request(
       method,
       ['api', 'mobile', 'trips', tripId, 'memories', ...tail],
-      jsonBody: body,
-      requiresSession: true,
+      body: body,
+      onSuccessStatus: method == ApiMethod.post ? _validateCreateStatus : null,
     );
     _requireAccount();
     return result;
@@ -82,6 +84,12 @@ class TripMemoriesApi {
 
   void _requireAccount() {
     if (!isCurrentAccount) throw const ApiException(ApiError.unauthorized);
+  }
+
+  static void _validateCreateStatus(int status) {
+    if (status != 200 && status != 201) {
+      throw ApiException(ApiError.invalidResponse, statusCode: status);
+    }
   }
 
   static TripMemory _decode(

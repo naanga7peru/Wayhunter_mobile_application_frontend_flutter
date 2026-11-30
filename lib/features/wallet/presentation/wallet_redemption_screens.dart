@@ -4,7 +4,8 @@ String _redemptionError(Object error) => switch (error) {
   ApiException(kind: ApiError.unauthorized) =>
     'Sign in to access this request.',
   ApiException(kind: ApiError.forbidden) => 'The server denied access.',
-  ApiException(kind: ApiError.notFound) => 'Voucher request was not found.',
+  ApiException(kind: ApiError.notFound) =>
+    'The request could not be confirmed. You can check its status again.',
   ApiException(kind: ApiError.conflict) =>
     'The request conflicts with current wallet or offer state. Refresh before continuing.',
   ArgumentError() => 'Enter a valid request ID.',
@@ -57,15 +58,9 @@ class _LiveRedemptionFormState extends State<_LiveRedemptionForm> {
         if (!mounted || !confirmed) return;
         _intent = widget.repository.prepareCreate(widget.offer.id);
       } else {
-        try {
-          final request = await widget.repository.readRequest(
-            _intent!.requestId,
-          );
-          if (mounted) await _showRequest(request);
-          return;
-        } on ApiException catch (error) {
-          if (error.kind != ApiError.notFound) rethrow;
-        }
+        final request = await widget.repository.readRequest(_intent!.requestId);
+        if (mounted) await _showRequest(request);
+        return;
       }
       if (!mounted) return;
       final request = await widget.repository.create(_intent!);
@@ -116,7 +111,7 @@ class _LiveRedemptionFormState extends State<_LiveRedemptionForm> {
             WayhunterButton.primary(
               label: _intent == null
                   ? 'Review redemption'
-                  : 'Check request and retry',
+                  : 'Check request status',
               onPressed: _submit,
             )
           else
@@ -128,12 +123,8 @@ class _LiveRedemptionFormState extends State<_LiveRedemptionForm> {
 }
 
 class _VoucherLookup extends StatelessWidget {
-  const _VoucherLookup({
-    required this.repository,
-    required this.allowCancellation,
-  });
+  const _VoucherLookup({required this.repository});
   final VoucherRedemptionRepository repository;
-  final bool allowCancellation;
 
   @override
   Widget build(BuildContext context) => _WalletPage(
@@ -146,12 +137,15 @@ class _VoucherLookup extends StatelessWidget {
       _VoucherInput(
         label: 'Request ID',
         action: 'Find request',
+        validator: (value) => isApiGuid((value ?? '').trim())
+            ? null
+            : 'Enter a valid request ID.',
         onSubmit: (id) => _open(
           context,
           _VoucherRequestPage(
             repository: repository,
             requestId: id,
-            allowCancellation: allowCancellation,
+            allowCancellation: false,
           ),
         ),
       ),
@@ -177,14 +171,12 @@ class _VoucherRequestPage extends StatefulWidget {
 }
 
 class _VoucherRequestPageState extends State<_VoucherRequestPage> {
-  late Future<VoucherRedemptionRequest> _request = widget.initialRequest == null
-      ? widget.repository.readRequest(widget.requestId)
-      : Future.value(widget.initialRequest!);
+  int _readVersion = 0;
   bool _cancelling = false;
   String? _error;
 
   void _refresh() => setState(() {
-    _request = widget.repository.readRequest(widget.requestId);
+    _readVersion++;
   });
 
   Future<void> _cancel(String reason) async {
@@ -220,25 +212,18 @@ class _VoucherRequestPageState extends State<_VoucherRequestPage> {
       title: 'Redemption details',
       demo: false,
       children: [
-        SelectableText('Request ID: ${widget.requestId}'),
         if (_error case final error?)
           Semantics(liveRegion: true, child: Text(error)),
-        FutureBuilder<VoucherRedemptionRequest>(
-          future: _request,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const WayhunterLoadingView(
-                label: 'Checking request status',
-              );
-            }
-            if (snapshot.hasError) {
-              return WayhunterErrorView(
-                title: 'Could not load voucher request',
-                message: _redemptionError(snapshot.error!),
-                onRetry: _refresh,
-              );
-            }
-            final request = snapshot.requireData;
+        _WalletRead<VoucherRedemptionRequest>(
+          key: ValueKey(_readVersion),
+          label: 'voucher request',
+          initialData: _readVersion == 0 ? widget.initialRequest : null,
+          refreshLabel: _cancelling ? null : 'Refresh status',
+          notFoundTitle: 'Voucher request unavailable',
+          notFoundMessage:
+              'Check the request ID and use the account that made the request.',
+          read: () => widget.repository.readRequest(widget.requestId),
+          content: (request) {
             final status = switch (request.status) {
               VoucherRequestStatus.pending => 'Pending Admin review',
               VoucherRequestStatus.approved => 'Approved',
@@ -250,7 +235,13 @@ class _VoucherRequestPageState extends State<_VoucherRequestPage> {
               spacing: WayhunterLayout.small,
               children: [
                 WayhunterHeader(title: status),
+                SelectableText('Request ID: ${request.requestId}'),
                 Text('${formatCoins(request.costCoins)} Coins'),
+                Text(
+                  'Requested ${_voucherDate(context, request.requestedAtUtc)}',
+                ),
+                if (request.decidedAtUtc case final date?)
+                  Text('Decision ${_voucherDate(context, date)}'),
                 if (request.decisionReason case final reason?) Text(reason),
                 if (_cancelling) const Text('Checking cancellation…'),
                 if (widget.allowCancellation &&
@@ -272,6 +263,10 @@ class _VoucherRequestPageState extends State<_VoucherRequestPage> {
                         children: [
                           _WalletRead<IssuedVoucher>(
                             label: 'voucher issuance',
+                            refreshLabel: 'Refresh issuance',
+                            notFoundTitle: 'Voucher issuance unavailable',
+                            notFoundMessage:
+                                'Issuance details are unavailable. Check the request status again later.',
                             read: () => widget.repository.readIssuedVoucher(
                               request.requestId,
                             ),
@@ -281,10 +276,6 @@ class _VoucherRequestPageState extends State<_VoucherRequestPage> {
                       ),
                     ),
                   ),
-                WayhunterButton.secondary(
-                  label: 'Refresh status',
-                  onPressed: _refresh,
-                ),
               ],
             );
           },
@@ -299,11 +290,13 @@ class _VoucherInput extends StatefulWidget {
     required this.label,
     required this.action,
     required this.onSubmit,
+    this.validator,
   });
 
   final String label;
   final String action;
   final Future<void> Function(String) onSubmit;
+  final FormFieldValidator<String>? validator;
 
   @override
   State<_VoucherInput> createState() => _VoucherInputState();
@@ -329,9 +322,13 @@ class _VoucherInputState extends State<_VoucherInput> {
         TextFormField(
           decoration: InputDecoration(labelText: widget.label),
           controller: _value,
-          validator: (value) => value == null || value.trim().isEmpty
-              ? 'Enter ${widget.label.toLowerCase()}.'
-              : null,
+          autocorrect: false,
+          enableSuggestions: false,
+          validator:
+              widget.validator ??
+              (value) => value == null || value.trim().isEmpty
+                  ? 'Enter ${widget.label.toLowerCase()}.'
+                  : null,
         ),
         WayhunterButton.secondary(
           label: widget.action,
@@ -365,11 +362,14 @@ class _IssuedVoucherContent extends StatelessWidget {
       children: [
         WayhunterHeader(title: status),
         Text('LKR ${voucher.referenceValueLkr.toStringAsFixed(2)}'),
+        if (voucher.issuedAtUtc case final issued?)
+          Text('Issued ${_voucherDate(context, issued)}'),
         if (voucher.expiresAtUtc case final expiry?)
-          Text(
-            'Expires ${MaterialLocalizations.of(context).formatMediumDate(expiry.toLocal())}',
-          ),
+          Text('Expires ${_voucherDate(context, expiry)}'),
+        if (voucher.usedAtUtc case final used?)
+          Text('Used ${_voucherDate(context, used)}'),
         if (voucher.status == VoucherIssuanceStatus.issued) ...[
+          const Text('Protected voucher image unavailable'),
           if (voucher.voucherCode case final code?)
             SelectableText('Voucher code: $code'),
           if (voucher.qrPayload case final payload?)
@@ -386,3 +386,6 @@ class _IssuedVoucherContent extends StatelessWidget {
     );
   }
 }
+
+String _voucherDate(BuildContext context, DateTime value) =>
+    MaterialLocalizations.of(context).formatMediumDate(value.toLocal());

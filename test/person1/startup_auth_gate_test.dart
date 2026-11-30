@@ -9,6 +9,8 @@ import 'package:wayhunter_mobile/app/wayhunter_app.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
+import 'package:wayhunter_mobile/features/auth/data/identity_api.dart';
+import 'package:wayhunter_mobile/features/auth/presentation/auth_flow.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/views/sign_in_screen.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
 
@@ -58,6 +60,7 @@ class _Transport implements HttpTransport {
 class _Store implements CredentialStore {
   SessionCredential? value;
   Completer<SessionCredential?>? pendingRead;
+  Future<void> Function()? beforeClear;
   bool failRead = false;
   bool failClear = false;
   int reads = 0;
@@ -71,6 +74,7 @@ class _Store implements CredentialStore {
 
   @override
   Future<void> clear() async {
+    if (beforeClear case final wait?) await wait();
     if (failClear) throw const CredentialStorageException();
     value = null;
   }
@@ -185,6 +189,130 @@ void main() {
       await response;
       expect(harness.session.currentSessionRejected, isFalse);
       expect(harness.session.state.user?.id, _second);
+      expect(harness.store.value?.user.id, _second);
+    },
+  );
+
+  test(
+    'logout reports remote 204 and separately clears local credentials',
+    () async {
+      final harness = _Harness(saved: true);
+      addTearDown(harness.session.dispose);
+      await harness.session.restore();
+      final revocation = Completer<TransportResponse>();
+      harness.transport.respond = (_) => revocation.future;
+
+      final result = AuthFlow.logout(IdentityApi(harness.api), harness.session);
+      final request = harness.transport.requests.single;
+      expect(request.method, ApiMethod.post);
+      expect(request.uri.path, '/api/mobile/auth/logout');
+      expect(request.headers['Authorization'], 'Bearer $_savedToken');
+      expect(request.body, isNull);
+      expect(harness.session.state.status, SessionStatus.authenticated);
+      expect(harness.store.value?.user.id, _first);
+
+      revocation.complete(const TransportResponse(204, []));
+      expect(await result, isTrue);
+      expect(harness.session.state.status, SessionStatus.signedOut);
+      expect(harness.session.accessToken, isNull);
+      expect(harness.store.value, isNull);
+    },
+  );
+
+  test(
+    'logout clears local credentials even when revocation loses the network',
+    () async {
+      final harness = _Harness(saved: true);
+      addTearDown(harness.session.dispose);
+      await harness.session.restore();
+      harness.transport.respond = (_) => throw const TransportFailure();
+
+      final revoked = await AuthFlow.logout(
+        IdentityApi(harness.api),
+        harness.session,
+      );
+      expect(
+        harness.transport.requests.single.uri.path,
+        '/api/mobile/auth/logout',
+      );
+      expect(revoked, isFalse);
+      expect(harness.session.state.status, SessionStatus.signedOut);
+      expect(harness.session.accessToken, isNull);
+      expect(harness.store.value, isNull);
+    },
+  );
+
+  for (final (status, revoked) in [
+    (204, true),
+    (503, false),
+    (401, false),
+    (null, false),
+  ]) {
+    test('pending logout must preserve a directly authenticated replacement '
+        'session after ${status ?? 'network failure'}', () async {
+      final harness = _Harness(saved: true);
+      addTearDown(harness.session.dispose);
+      await harness.session.restore();
+      final revocation = Completer<TransportResponse>();
+      harness.transport.respond = (_) => revocation.future;
+      final logout = AuthFlow.logout(IdentityApi(harness.api), harness.session);
+      expect(
+        harness.transport.requests.single.uri.path,
+        '/api/mobile/auth/logout',
+      );
+
+      const replacement = SessionCredential(
+        user: UserRef(_second),
+        accessToken: _savedToken,
+      );
+      await harness.session.authenticate(replacement);
+      final replacementState = harness.session.state;
+      expect(harness.store.value, same(replacement));
+      if (status == null) {
+        revocation.completeError(const TransportFailure());
+      } else {
+        revocation.complete(TransportResponse(status, const []));
+      }
+      expect(await logout, revoked);
+
+      expect(harness.session.state, same(replacementState));
+      expect(harness.session.currentSessionRejected, isFalse);
+      expect(harness.store.value, same(replacement));
+    });
+  }
+
+  test(
+    'replacement credentials wait for an in-progress logout deletion',
+    () async {
+      final harness = _Harness(saved: true);
+      addTearDown(harness.session.dispose);
+      await harness.session.restore();
+      final clearing = Completer<void>();
+      final release = Completer<void>();
+      harness.store.beforeClear = () {
+        harness.store.beforeClear = null;
+        clearing.complete();
+        return release.future;
+      };
+      harness.transport.respond = (_) => const TransportResponse(204, []);
+      final logout = AuthFlow.logout(IdentityApi(harness.api), harness.session);
+      await clearing.future;
+      expect(harness.session.state.status, SessionStatus.signedOut);
+
+      const replacement = SessionCredential(
+        user: UserRef(_second),
+        accessToken: _savedToken,
+      );
+      final signIn = harness.session.authenticate(replacement);
+      await Future<void>.delayed(Duration.zero);
+      expect(harness.session.state.status, SessionStatus.signedOut);
+      expect(harness.store.value?.user.id, _first);
+
+      release.complete();
+      expect(await logout, isTrue);
+      await signIn;
+      expect(harness.session.state.user?.id, _second);
+      expect(harness.store.value, same(replacement));
     },
   );
 
@@ -395,6 +523,77 @@ void main() {
     expect(harness.store.value, isNull);
     expect(harness.transport.requests, isEmpty);
   });
+
+  testWidgets(
+    'Sign In waits for logout cleanup and a late A 401 leaves B signed in',
+    (tester) async {
+      final harness = _Harness(saved: true);
+      final revocation = Completer<TransportResponse>();
+      final oldRequest = Completer<TransportResponse>();
+      harness.transport.respond = (request) => switch (request.uri.path) {
+        '/api/mobile/identity/me' => _json(200, {'userId': _first}),
+        '/api/mobile/notifications' => oldRequest.future,
+        '/api/mobile/auth/logout' => revocation.future,
+        '/api/mobile/identity/login' => _json(200, {
+          'userId': _second,
+          'accessToken': 'synthetic-second',
+          'expiresAtUtc': '2099-01-01T00:00:00Z',
+        }),
+        _ => throw StateError('Unexpected route'),
+      };
+      await tester.pumpWidget(harness.app());
+      await tester.pumpAndSettle();
+      final oldResult = harness.api
+          .request(ApiMethod.get, [
+            'api',
+            'mobile',
+            'notifications',
+          ], requiresSession: true)
+          .then<Object?>((value) => value, onError: (Object error) => error);
+      await _tap(tester, 'Profile');
+      await tester.tap(find.text('Sign out'));
+      await tester.pump();
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CircularProgressIndicator &&
+              widget.semanticsLabel == 'Clearing your session',
+        ),
+        findsOneWidget,
+      );
+      expect(_signIn, findsNothing);
+      expect(_shell, findsNothing);
+
+      final release = Completer<void>();
+      harness.store.beforeClear = () => release.future;
+      revocation.complete(const TransportResponse(204, []));
+      await tester.pump();
+      expect(harness.session.state.status, SessionStatus.signedOut);
+      expect(harness.store.value?.user.id, _first);
+      expect(_signIn, findsNothing);
+      harness.store.beforeClear = null;
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(_signIn, findsOneWidget);
+      expect(harness.store.value, isNull);
+      expect(
+        find.textContaining('Server revocation could not be confirmed'),
+        findsNothing,
+      );
+
+      await _login(tester, 'second@example.invalid');
+      oldRequest.complete(const TransportResponse(401, []));
+      expect(
+        await oldResult,
+        isA<ApiException>().having((error) => error.statusCode, 'status', 401),
+      );
+      await tester.pumpAndSettle();
+      expect(_shell, findsOneWidget);
+      expect(harness.session.state.user?.id, _second);
+      expect(harness.session.currentSessionRejected, isFalse);
+      expect(harness.store.value?.user.id, _second);
+    },
+  );
 
   testWidgets('signing out during /me ignores its late success', (
     tester,

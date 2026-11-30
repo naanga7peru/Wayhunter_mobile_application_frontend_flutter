@@ -57,10 +57,10 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   @override
   void initState() {
     super.initState();
-    _recover(allowConfirmedFinish: true);
+    _recover(useCachedResult: true);
   }
 
-  Future<void> _recover({bool allowConfirmedFinish = false}) async {
+  Future<void> _recover({bool useCachedResult = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -71,16 +71,18 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       // Recover also permits active members on the server. This owner-only
       // screen first checks the saved plan through the owner-only M2 read.
       final plan = await widget.plans.get(widget.reference.plan.id);
-      if (!mounted) return;
+      if (!mounted || !widget.plans.canShowPrivateData) return;
       final known = widget.sessions.known(widget.reference.plan);
       final result =
-          allowConfirmedFinish &&
-              known?.status == TripSessionStatus.finished &&
-              known!.reference.session.id.toLowerCase() ==
+          useCachedResult &&
+              known != null &&
+              (widget.reference.useConfirmedRecovery ||
+                  known.status == TripSessionStatus.finished) &&
+              known.reference.session.id.toLowerCase() ==
                   widget.reference.session.id.toLowerCase()
           ? known
           : await widget.sessions.recover(widget.reference);
-      if (!mounted) return;
+      if (!mounted || !widget.plans.canShowPrivateData) return;
       setState(() {
         _tripName = plan.information.name;
         _session = result;

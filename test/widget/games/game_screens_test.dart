@@ -12,6 +12,10 @@ import 'package:wayhunter_mobile/core/storage/credential_store.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/views/sign_in_screen.dart';
+import 'package:wayhunter_mobile/features/games/data/game_preview_drafts.dart';
+import 'package:wayhunter_mobile/features/games/domain/game_attempt_recovery.dart';
+import 'package:wayhunter_mobile/features/games/domain/game_draft.dart';
+import 'package:wayhunter_mobile/features/games/presentation/game_creation.dart';
 import 'package:wayhunter_mobile/features/games/presentation/game_navigation.dart';
 import 'package:wayhunter_mobile/features/games/presentation/my_games.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
@@ -24,24 +28,22 @@ void main() {
     await _tap(tester, 'Create Game');
     await _tap(tester, 'Stages and Hints');
     expect(find.text('Enter a game title.'), findsOneWidget);
-    expect(find.text('Enter a description.'), findsOneWidget);
-    expect(find.text('Enter a district.'), findsOneWidget);
+    expect(find.text('District'), findsNothing);
+    expect(find.text('Latitude'), findsNothing);
     expect(
       find.text('Enter a positive whole number of minutes.'),
       findsOneWidget,
     );
 
-    await _enter(tester, 'Game title', '  Coastal trail  ');
-    await _enter(tester, 'Description', 'Follow the shoreline.');
-    await _enter(tester, 'District', '   ');
-    await _enter(tester, 'Play duration (minutes)', '-4');
+    await _enter(tester, 'Game title', 'x' * 151);
+    await _enter(tester, 'Description', 'x' * 2001);
+    await _enter(tester, 'Play duration (minutes)', '2147483648');
     await _tap(tester, 'Stages and Hints');
-    expect(find.text('Enter a district.'), findsOneWidget);
-    expect(
-      find.text('Enter a positive whole number of minutes.'),
-      findsOneWidget,
-    );
-    await _enter(tester, 'District', 'Galle');
+    expect(find.text('Use at most 150 characters.'), findsOneWidget);
+    expect(find.text('Use at most 2000 characters.'), findsOneWidget);
+    expect(find.text('Use at most 2147483647 minutes.'), findsOneWidget);
+    await _enter(tester, 'Game title', '  Coastal trail  ');
+    await _enter(tester, 'Description', '');
     await _enter(tester, 'Play duration (minutes)', '30');
     await _tap(tester, 'Stages and Hints');
     await _tap(tester, 'Review Game');
@@ -57,8 +59,7 @@ void main() {
     await _tap(tester, 'Review Game');
 
     expect(find.text('Coastal trail'), findsOneWidget);
-    expect(find.text('District: Galle'), findsOneWidget);
-    expect(find.text('Play duration: 30 minutes'), findsOneWidget);
+    expect(find.text('Play duration 30 minutes'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('Find the lighthouse.')).dy,
       lessThan(tester.getTopLeft(find.text('Look by the pier.')).dy),
@@ -78,12 +79,166 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('  Coastal trail  '), findsOneWidget);
-    await _enter(tester, 'District', 'Matara');
+    await _enter(tester, 'Description', 'Follow the shoreline.');
     await _tap(tester, 'Stages and Hints');
     expect(find.text('Find the lighthouse.'), findsOneWidget);
     await _tap(tester, 'Review Game');
-    expect(find.text('District: Matara'), findsOneWidget);
+    expect(find.text('Follow the shoreline.'), findsOneWidget);
   });
+
+  testWidgets(
+    'Demo creator saves, reopens, edits and discards without Games writes',
+    (tester) async {
+      final transport = _GamesTransport()..respond = (_) async => _response([]);
+      await _openAuthenticatedGameZone(tester, transport);
+      await _tap(tester, 'Create Game');
+      await _fillDemoGame(tester);
+      await _tap(tester, 'Save demo draft');
+      expect(
+        find.text('Demo game draft saved for this session'),
+        findsOneWidget,
+      );
+      expect(find.text('Approved'), findsNothing);
+      expect(find.text('Pending'), findsNothing);
+      expect(transport.gameRequests, isEmpty);
+      await _leaveCreator(tester);
+      await _tap(tester, 'Play Game');
+      expect(find.text('No available games'), findsOneWidget);
+      expect(find.text('Local trail'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _tap(tester, 'My Games');
+      expect(find.text('No games yet'), findsOneWidget);
+      expect(find.text('Demo drafts'), findsOneWidget);
+      await _tap(tester, 'Local trail');
+      expect(find.text('Edit demo game draft'), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+      await _enter(tester, 'Game title', 'Updated local trail');
+      await _tap(tester, 'Stages and Hints');
+      expect(find.text('Start near the bench.'), findsOneWidget);
+      await _enter(tester, 'Stage 1 hint', 'Look beside the stone bench.');
+      await _tap(tester, 'Review Game');
+      expect(find.text('Look beside the stone bench.'), findsOneWidget);
+      await _tap(tester, 'Save demo draft');
+      await _leaveCreator(tester);
+      expect(find.text('Local trail'), findsNothing);
+      await _tap(tester, 'Updated local trail');
+      await _tap(tester, 'Stages and Hints');
+      await _tap(tester, 'Review Game');
+      final discard = find.text('Discard demo draft');
+      await tester.ensureVisible(discard);
+      await tester.pumpAndSettle();
+      await tester.tap(discard);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Discard demo draft?'), findsOneWidget);
+      await tester.tap(find.text('Discard draft'));
+      await tester.pumpAndSettle();
+      expect(find.text('No demo game drafts yet.'), findsOneWidget);
+      expect(transport.gameRequests.map((r) => (r.method, r.uri.path)), [
+        (ApiMethod.get, '/api/mobile/games'),
+        (ApiMethod.get, '/api/mobile/games/me'),
+      ]);
+    },
+  );
+
+  testWidgets('Account switching clears the previous Creator workspace', (
+    tester,
+  ) async {
+    final transport = _GamesTransport()..respond = (_) async => _response([]);
+    await _openAuthenticatedGameZone(tester, transport);
+    await _tap(tester, 'Create Game');
+    await _fillDemoGame(tester);
+    await _tap(tester, 'Save demo draft');
+    await _leaveCreator(tester);
+    await _tap(tester, 'My Games');
+    await _tap(tester, 'Local trail');
+    await _signOut(tester, transport);
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.first, 'second@example.invalid');
+    await tester.enterText(fields.last, 'SyntheticPassword42');
+    await _tapFinder(tester, find.widgetWithText(FilledButton, 'Sign In'));
+    await _selectGameModule(tester);
+    await _tap(tester, 'My Games');
+    expect(find.text('No demo game drafts yet.'), findsOneWidget);
+    expect(find.text('Local trail'), findsNothing);
+  });
+
+  testWidgets('A pending demo save ignores duplicate actions', (tester) async {
+    final workspace = _DelayedGameSave();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CreateGameScreen(workspace: workspace, isCurrent: () => true),
+        ),
+      ),
+    );
+    await _fillDemoGame(tester);
+    final button = find.widgetWithText(WayhunterButton, 'Save demo draft');
+    final save = tester.widget<WayhunterButton>(button).onPressed!;
+    save();
+    save();
+    await tester.pump();
+    expect(find.bySemanticsLabel('Updating demo game draft'), findsOneWidget);
+    expect(tester.widget<WayhunterButton>(button).onPressed, isNull);
+    expect(workspace.calls, 1);
+    workspace.pending.complete();
+    await tester.pumpAndSettle();
+    save();
+    expect(workspace.calls, 1);
+    expect(find.text('Demo game draft saved for this session'), findsOneWidget);
+  });
+
+  for (final (kind, message) in [
+    (
+      ApiError.conflict,
+      'This draft changed. Open Demo drafts again before editing.',
+    ),
+    (
+      ApiError.network,
+      'The change could not be confirmed. Check Demo drafts before trying again.',
+    ),
+  ]) {
+    testWidgets('Creator surfaces ${kind.name} and avoids an uncertain retry', (
+      tester,
+    ) async {
+      final workspace = _FailedGameSave(kind);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CreateGameScreen(workspace: workspace, isCurrent: () => true),
+          ),
+        ),
+      );
+      await _fillDemoGame(tester);
+      final button = find.widgetWithText(WayhunterButton, 'Save demo draft');
+      final save = tester.widget<WayhunterButton>(button).onPressed!;
+      await _tap(tester, 'Save demo draft');
+      expect(find.text(message), findsOneWidget);
+      expect(tester.widget<WayhunterButton>(button).onPressed, isNull);
+      save();
+      expect(workspace.calls, 1);
+      expect(find.text('Local trail'), findsOneWidget);
+    });
+  }
+
+  for (final (status, title) in [
+    (401, 'Session expired'),
+    (403, 'Game history access denied'),
+    (404, 'Game history unavailable'),
+  ]) {
+    testWidgets('My Games handles HTTP $status without offering retry', (
+      tester,
+    ) async {
+      final transport = _GamesTransport()
+        ..respond = (_) async => _response(null, status);
+      await _openAuthenticatedGameZone(tester, transport);
+      await _tap(tester, 'My Games');
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('No demo game drafts yet.'), findsOneWidget);
+    });
+  }
 
   testWidgets('Play Game and My Games open separately from Game Zone', (
     tester,
@@ -137,6 +292,30 @@ void main() {
     expect(reads, 2);
     expect(find.text('No games yet'), findsOneWidget);
     expect(find.text('View development demo'), findsNothing);
+  });
+
+  testWidgets('My Games retries backend unavailability and network errors', (
+    tester,
+  ) async {
+    var reads = 0;
+    final transport = _GamesTransport()
+      ..respond = (_) async => switch (++reads) {
+        1 => _response(null, 503),
+        2 => throw const TransportFailure(),
+        _ => _response([]),
+      };
+    await _openAuthenticatedGameZone(tester, transport);
+    await _tap(tester, 'My Games');
+    expect(
+      find.text('The Games service is unavailable right now.'),
+      findsOneWidget,
+    );
+    expect(find.text('Demo drafts'), findsOneWidget);
+    await _tap(tester, 'Retry');
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
+    await _tap(tester, 'Retry');
+    expect(find.text('No games yet'), findsOneWidget);
+    expect(reads, 3);
   });
 
   testWidgets(
@@ -212,6 +391,228 @@ void main() {
       expect(transport.gameRequests, hasLength(3));
     },
   );
+
+  testWidgets(
+    'Published details open a read-only preview with no existing attempt',
+    (tester) async {
+      final pending = Completer<TransportResponse>();
+      final transport = _GamesTransport()
+        ..respond = (request) async => switch (request.uri.path) {
+          '/api/mobile/games' => _response([
+            _publishedGame(),
+            _publishedGame(
+              id: _otherGameId,
+              expiryOffset: const Duration(days: -1),
+              title: 'Expired trail',
+            ),
+          ]),
+          '/api/mobile/games/$_gameId' => _response({
+            ..._publishedGame(),
+            'stageCount': 3,
+            'hiddenAnswer': 'SECRET fixture answer',
+            'stages': [
+              {'textHint': 'SECRET fixture clue'},
+            ],
+          }),
+          _attemptsPath => pending.future,
+          _ => fail('Unexpected request to ${request.uri.path}'),
+        };
+      await _openAuthenticatedGameZone(tester, transport);
+      await _tap(tester, 'Play Game');
+      expect(find.text('Expired trail'), findsNothing);
+      await _tap(tester, 'Published trail');
+      expect(find.text('Stages: 3'), findsOneWidget);
+      expect(
+        find.textContaining('server checks player eligibility'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('SECRET fixture'), findsNothing);
+      final accept = find.widgetWithText(WayhunterButton, 'Accept Game');
+      expect(tester.widget<WayhunterButton>(accept).onPressed, isNull);
+      final preview = find.text('Open read-only play preview');
+      await tester.ensureVisible(preview);
+      await tester.pumpAndSettle();
+      await tester.tap(preview);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.bySemanticsLabel('Loading attempt status'), findsOneWidget);
+      pending.complete(_response([]));
+      await tester.pumpAndSettle();
+      expect(find.text('No existing attempt'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Live resume, stage clues, and proof submission are unavailable',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Start attempt'), findsNothing);
+      expect(find.textContaining('SECRET fixture'), findsNothing);
+      expect(find.textContaining('Coins'), findsNothing);
+      expect(transport.gameRequests.map((r) => r.uri.path), [
+        '/api/mobile/games',
+        '/api/mobile/games/$_gameId',
+        _attemptsPath,
+      ]);
+    },
+  );
+
+  testWidgets('Expired and unavailable public details cannot open play', (
+    tester,
+  ) async {
+    final transport = _GamesTransport()
+      ..respond = (request) async => request.uri.path.endsWith(_otherGameId)
+          ? _response(null, 404)
+          : _response({
+              ..._publishedGame(expiryOffset: const Duration(days: -1)),
+              'stageCount': 2,
+            });
+    await _openAuthenticatedGameZone(tester, transport);
+    for (final (id, label) in [
+      (_gameId, 'Game has expired'),
+      (_otherGameId, 'Game not found'),
+    ]) {
+      unawaited(
+        _navigator(tester).pushNamed<void>(gameDetailsRoute, arguments: id),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('Open read-only play preview'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    expect(
+      transport.gameRequests.map((r) => r.method),
+      everyElement(ApiMethod.get),
+    );
+  });
+
+  testWidgets('Owner history recovers progress and guards a pending refresh', (
+    tester,
+  ) async {
+    final refresh = Completer<TransportResponse>();
+    var reads = 0;
+    final transport = _GamesTransport()
+      ..respond = (request) async {
+        expect(request.uri.path, _attemptsPath);
+        if (++reads == 3) return refresh.future;
+        return _response([
+          {
+            ..._activeAttempt(),
+            'photoUrl': 'SECRET fixture proof',
+            'answer': 'SECRET fixture answer',
+          },
+        ]);
+      };
+    await _openAuthenticatedGameZone(tester, transport);
+    await _tap(tester, 'My Game Attempts');
+    await _tap(tester, 'View attempt progress');
+    expect(find.text('Recovery available'), findsOneWidget);
+    expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Current step: 2 of 3'), findsOneWidget);
+    expect(find.text('Resume'), findsNothing);
+    expect(find.text('Completed'), findsNothing);
+    expect(find.textContaining('SECRET fixture'), findsNothing);
+    final button = find.widgetWithText(
+      WayhunterButton,
+      'Refresh attempt status',
+    );
+    final callback = tester.widget<WayhunterButton>(button).onPressed!;
+    callback();
+    callback();
+    await tester.pump();
+    expect(reads, 3);
+    expect(find.bySemanticsLabel('Loading attempt status'), findsOneWidget);
+    refresh.complete(_response([]));
+    await tester.pumpAndSettle();
+    expect(find.text('Attempt status could not be confirmed'), findsOneWidget);
+    expect(find.text('In progress'), findsNothing);
+    expect(find.text('Attempt ID: $_attemptId'), findsNothing);
+  });
+
+  testWidgets(
+    'Preview distinguishes an expired attempt and a missing deadline',
+    (tester) async {
+      var reads = 0;
+      final transport = _GamesTransport()
+        ..respond = (_) async => _response([
+          ++reads == 1
+              ? _activeAttempt(expired: true)
+              : {..._activeAttempt(), 'deadlineUtc': null, 'status': 2},
+        ]);
+      await _openAuthenticatedGameZone(tester, transport);
+      await _openAttemptPreview(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Attempt expired'), findsOneWidget);
+      expect(find.text('In progress'), findsOneWidget);
+      await _tap(tester, 'Refresh attempt status');
+      expect(find.text('Recovery unavailable'), findsOneWidget);
+      expect(find.text('Waiting for verification'), findsOneWidget);
+      expect(find.text('Attempt expired'), findsNothing);
+    },
+  );
+
+  testWidgets('Recovery retries unavailable history and network reads safely', (
+    tester,
+  ) async {
+    var reads = 0;
+    final transport = _GamesTransport()
+      ..respond = (_) async => switch (++reads) {
+        1 => _response(null, 503),
+        2 => throw const TransportFailure(),
+        _ => _response([_activeAttempt()]),
+      };
+    await _openAuthenticatedGameZone(tester, transport);
+    await _openAttemptPreview(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Recovery unavailable'), findsOneWidget);
+    await _tap(tester, 'Retry');
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
+    await _tap(tester, 'Retry');
+    expect(find.text('Recovery available'), findsOneWidget);
+    expect(
+      transport.gameRequests.map((r) => r.uri.path),
+      everyElement(_attemptsPath),
+    );
+  });
+
+  for (final (status, title) in [
+    (401, 'Session expired'),
+    (403, 'Game access denied'),
+    (404, 'Game unavailable'),
+  ]) {
+    testWidgets('Attempt preview handles HTTP $status without offering retry', (
+      tester,
+    ) async {
+      final transport = _GamesTransport()
+        ..respond = (_) async => _response(null, status);
+      await _openAuthenticatedGameZone(tester, transport);
+      await _openAttemptPreview(tester);
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
+  }
+
+  testWidgets('Leaving a pending attempt preview discards its old response', (
+    tester,
+  ) async {
+    final pending = Completer<TransportResponse>();
+    var reads = 0;
+    final transport = _GamesTransport()
+      ..respond = (_) async => ++reads == 1 ? pending.future : _response([]);
+    await _openAuthenticatedGameZone(tester, transport);
+    await _openAttemptPreview(tester);
+    expect(find.bySemanticsLabel('Loading attempt status'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _openAttemptPreview(tester);
+    await tester.pumpAndSettle();
+    pending.complete(_response([_activeAttempt()]));
+    await tester.pumpAndSettle();
+    expect(find.text('No existing attempt'), findsOneWidget);
+    expect(find.text('In progress'), findsNothing);
+    expect(reads, 2);
+  });
 
   testWidgets(
     'Player history discards the previous account response and stays separate from My Games',
@@ -339,6 +740,51 @@ Future<void> _openGameZone(WidgetTester tester) async {
   await _selectGameModule(tester);
 }
 
+Future<void> _fillDemoGame(WidgetTester tester) async {
+  await _enter(tester, 'Game title', 'Local trail');
+  await _enter(tester, 'Play duration (minutes)', '30');
+  await _tap(tester, 'Stages and Hints');
+  await _enter(tester, 'Stage 1 hint', 'Start near the bench.');
+  await _tap(tester, 'Review Game');
+}
+
+Future<void> _leaveCreator(WidgetTester tester) async {
+  for (var step = 0; step < 3; step++) {
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+  }
+}
+
+class _DelayedGameSave extends GamePreviewDrafts {
+  final pending = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<GamePreviewDraft> save(
+    GameDraftInput input, {
+    GamePreviewDraft? current,
+  }) async {
+    calls++;
+    await pending.future;
+    return super.save(input, current: current);
+  }
+}
+
+class _FailedGameSave extends GamePreviewDrafts {
+  _FailedGameSave(this.kind);
+  final ApiError kind;
+  int calls = 0;
+
+  @override
+  Future<GamePreviewDraft> save(
+    GameDraftInput input, {
+    GamePreviewDraft? current,
+  }) async {
+    calls++;
+    throw ApiException(kind);
+  }
+}
+
 Future<void> _selectGameModule(WidgetTester tester) async {
   await _tapFinder(tester, find.text('Game').first);
   expect(find.text('Game Zone'), findsOneWidget);
@@ -378,7 +824,9 @@ Future<void> _enter(WidgetTester tester, String label, String value) async {
 }
 
 const _gameId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const _otherGameId = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee';
 const _attemptId = '11111111-2222-3333-4444-555555555555';
+const _attemptsPath = '/api/mobile/games/me/attempts';
 const _timestamp = '2026-11-23T08:00:00Z';
 const _attempt = {
   'attemptId': _attemptId,
@@ -389,6 +837,48 @@ const _attempt = {
   'currentStepNumber': 1,
   'totalSteps': 3,
 };
+
+Map<String, Object?> _publishedGame({
+  String id = _gameId,
+  String title = 'Published trail',
+  Duration expiryOffset = const Duration(days: 1),
+}) {
+  final expiry = DateTime.now().toUtc().add(expiryOffset);
+  return {
+    'gameId': id,
+    'title': title,
+    'description': 'Public description.',
+    'durationMinutes': 30,
+    'publishedAtUtc': expiry
+        .subtract(const Duration(days: 30))
+        .toIso8601String(),
+    'expiresAtUtc': expiry.toIso8601String(),
+  };
+}
+
+Map<String, Object?> _activeAttempt({bool expired = false}) {
+  final now = DateTime.now().toUtc();
+  return {
+    ..._attempt,
+    'startedAtUtc': now.subtract(const Duration(minutes: 10)).toIso8601String(),
+    'deadlineUtc': now
+        .add(Duration(minutes: expired ? -1 : 10))
+        .toIso8601String(),
+    'status': 1,
+    'currentStepNumber': 2,
+  };
+}
+
+Future<void> _openAttemptPreview(WidgetTester tester) async {
+  unawaited(
+    _navigator(tester).pushNamed<void>(
+      gameAttemptPreviewRoute,
+      arguments: const GameAttemptPreviewArgs(_gameId),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
 
 Future<SessionController> _openAuthenticatedGameZone(
   WidgetTester tester,

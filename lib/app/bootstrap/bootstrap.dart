@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:wayhunter_mobile/app/bootstrap/foundation_services.dart';
 import 'package:wayhunter_mobile/app/wayhunter_app.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
+import 'package:wayhunter_mobile/core/configuration/release_feature_policy.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/network/api_http_client.dart';
 import 'package:wayhunter_mobile/core/network/package_http_transport.dart';
@@ -14,32 +15,123 @@ import 'package:wayhunter_mobile/core/services/android_map_provider.dart';
 import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
 import 'package:wayhunter_mobile/core/storage/android_credential_store.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
+import 'package:wayhunter_mobile/features/memories/data/trip_memory_create_recovery.dart';
+import 'package:wayhunter_mobile/features/traveller/active_trip/data/current_trip_session_discovery.dart';
 import 'package:wayhunter_mobile/features/traveller/active_trip/data/trip_recovery_store.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/data/ai_trip_generator.dart';
 
 class AppConfig {
-  const AppConfig({this.environmentLabel = 'development', this.apiBaseUrl});
+  const AppConfig({
+    this.environmentLabel = 'development',
+    this.apiBaseUrl,
+    this.enableTripSessionDiscovery = false,
+    this.enableLiveAiTripGeneration = false,
+    this.enableHomeDashboardReads = false,
+    this.configurationError,
+  });
 
   static const _configuredEnvironment = String.fromEnvironment('WAYHUNTER_ENV');
 
   factory AppConfig.fromEnvironment() {
     const label = _configuredEnvironment;
     const apiUrl = String.fromEnvironment('WAYHUNTER_API_BASE_URL');
-    return AppConfig(
-      environmentLabel: switch (label) {
-        'development' || 'staging' || 'production' => label,
-        _ => 'development',
-      },
-      apiBaseUrl: ApiClient.validatedBaseUrl(Uri.tryParse(apiUrl)),
+    return AppConfig.forBuild(
+      configuredEnvironment: label,
+      configuredApiBaseUrl: apiUrl,
+      releaseBuild: kReleaseMode,
+      tripSessionDiscoveryRequested: const bool.fromEnvironment(
+        'WAYHUNTER_ENABLE_TRIP_SESSION_DISCOVERY',
+      ),
+      liveAiTripGenerationRequested: const bool.fromEnvironment(
+        'WAYHUNTER_ENABLE_LIVE_AI_TRIP_GENERATION',
+      ),
+      homeDashboardReadsRequested: const bool.fromEnvironment(
+        'WAYHUNTER_ENABLE_HOME_DASHBOARD_READS',
+      ),
     );
   }
 
+  factory AppConfig.forBuild({
+    required String configuredEnvironment,
+    required String configuredApiBaseUrl,
+    required bool releaseBuild,
+    bool tripSessionDiscoveryRequested = false,
+    bool liveAiTripGenerationRequested = false,
+    bool homeDashboardReadsRequested = false,
+  }) {
+    final baseUrl = ApiClient.validatedBaseUrl(
+      Uri.tryParse(configuredApiBaseUrl),
+    );
+    final environment = switch (configuredEnvironment) {
+      'development' || 'staging' || 'production' => configuredEnvironment,
+      _ => 'development',
+    };
+    final releaseConfigInvalid =
+        releaseBuild &&
+        (!{'staging', 'production'}.contains(configuredEnvironment) ||
+            baseUrl == null);
+    return AppConfig(
+      environmentLabel: environment,
+      apiBaseUrl: baseUrl,
+      enableTripSessionDiscovery: releaseFeatureEnabled(
+        releaseBuild: releaseBuild,
+        requested: tripSessionDiscoveryRequested,
+      ),
+      enableLiveAiTripGeneration: releaseFeatureEnabled(
+        releaseBuild: releaseBuild,
+        requested: liveAiTripGenerationRequested,
+      ),
+      enableHomeDashboardReads: releaseFeatureEnabled(
+        releaseBuild: releaseBuild,
+        requested: homeDashboardReadsRequested,
+      ),
+      configurationError: releaseConfigInvalid
+          ? releaseConfigurationError
+          : null,
+    );
+  }
+
+  static const releaseConfigurationError =
+      'This release needs an explicitly selected staging or production '
+      'environment and an approved HTTPS backend URL.';
+
   final String environmentLabel;
   final Uri? apiBaseUrl;
+  final bool enableTripSessionDiscovery;
+  final bool enableLiveAiTripGeneration;
+  final bool enableHomeDashboardReads;
+  final String? configurationError;
 }
 
 void bootstrap() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(_FoundationRoot(config: AppConfig.fromEnvironment()));
+  final config = AppConfig.fromEnvironment();
+  runApp(
+    config.configurationError == null
+        ? _FoundationRoot(config: config)
+        : const ReleaseConfigurationScreen(),
+  );
+}
+
+class ReleaseConfigurationScreen extends StatelessWidget {
+  const ReleaseConfigurationScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    home: Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              AppConfig.releaseConfigurationError,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _FoundationRoot extends StatefulWidget {
@@ -75,6 +167,10 @@ class _FoundationRootState extends State<_FoundationRoot> {
   late final TripRecoveryStore? _tripRecovery = _storageNamespace == null
       ? null
       : SecureTripRecoveryStore(_storageNamespace);
+  late final MemoryCreateRecoveryStore? _memoryRecovery =
+      _storageNamespace == null
+      ? null
+      : SecureMemoryCreateRecoveryStore(_storageNamespace);
   late final SessionController _session = SessionController(_credentialStore());
   late final ApiClient _api = ApiClient(
     baseUrl: widget.config.apiBaseUrl,
@@ -82,6 +178,14 @@ class _FoundationRootState extends State<_FoundationRoot> {
     tokens: _session,
     captureUnauthorizedHandler: _session.captureUnauthorizedHandler,
   );
+  late final CurrentTripSessionDiscovery? _tripSessionDiscovery =
+      widget.config.enableTripSessionDiscovery
+      ? HttpCurrentTripSessionDiscovery(_api)
+      : null;
+  late final AiTripGenerationSource _aiTripGenerationSource =
+      widget.config.enableLiveAiTripGeneration
+      ? HttpAiTripGenerationSource(_api, _session)
+      : const PreviewAiTripGenerationSource();
 
   CredentialStore _credentialStore() {
     final namespace = _storageNamespace;
@@ -98,6 +202,10 @@ class _FoundationRootState extends State<_FoundationRoot> {
     location: _locationServices ?? const UnavailableDeviceServices(),
     maps: const AndroidMapProvider(),
     tripRecovery: _tripRecovery,
+    memoryRecovery: _memoryRecovery,
+    tripSessionDiscovery: _tripSessionDiscovery,
+    aiTripGenerationSource: _aiTripGenerationSource,
+    enableHomeDashboardReads: widget.config.enableHomeDashboardReads,
     child: WayhunterApp.authenticated(
       environmentLabel: widget.config.environmentLabel,
       apiConfigured: widget.config.apiBaseUrl != null,

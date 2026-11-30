@@ -189,4 +189,80 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Sign In actions stay reachable above the compact keyboard', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 420);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: WayhunterTheme.light,
+        home: Scaffold(
+          body: SignInScreen(
+            onSignIn: (_, _) async {},
+            onSignedIn: () {},
+            onRegister: () {},
+            onForgotPassword: () {},
+          ),
+        ),
+      ),
+    );
+    final email = find.byType(TextFormField).first;
+    await tester.tap(email);
+    await tester.enterText(email, 'traveller@example.invalid');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+
+    final password = find.byType(TextFormField).last;
+    await tester.ensureVisible(password);
+    await tester.enterText(password, 'Password123');
+    final submit = find.widgetWithText(FilledButton, 'Sign In');
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+
+    expect(submit.hitTestable(), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('OTP can be submitted with the keyboard open at large text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final submittedCodes = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OtpVerificationScreen(
+          email: 'traveller@example.invalid',
+          onVerify: (code) async {
+            submittedCodes.add(code);
+            return OtpVerificationResult.wrongCode;
+          },
+        ),
+      ),
+    );
+    final codeField = find.byType(TextField);
+    await tester.ensureVisible(codeField);
+    await tester.enterText(codeField, '123456');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    final verify = find.widgetWithText(FilledButton, 'Verify OTP');
+    await tester.ensureVisible(verify);
+    await tester.pumpAndSettle();
+    expect(verify.hitTestable(), findsOneWidget);
+    await _tap(tester, verify);
+    expect(submittedCodes, ['123456']);
+    expect(find.text('Incorrect OTP. Please try again.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

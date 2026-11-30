@@ -24,10 +24,15 @@ abstract final class AppRoutes {
 }
 
 class ActiveTripArgs {
-  const ActiveTripArgs({required this.plan, required this.session});
+  const ActiveTripArgs({
+    required this.plan,
+    required this.session,
+    this.useConfirmedRecovery = false,
+  });
 
   final TripPlanRef plan;
   final TripSessionRef session;
+  final bool useConfirmedRecovery;
 }
 
 class AppDestination {

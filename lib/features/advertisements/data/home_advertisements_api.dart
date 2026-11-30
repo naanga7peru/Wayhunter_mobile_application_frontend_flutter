@@ -1,6 +1,16 @@
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
+import 'package:wayhunter_mobile/core/network/session_api.dart';
 import 'package:wayhunter_mobile/features/profile/data/my_profile_api.dart';
+
+enum HomeAdvertisementPlacement {
+  homeBanner(1, 'HomeBanner'),
+  sponsoredPoi(2, 'SponsoredPoi');
+
+  const HomeAdvertisementPlacement(this.value, this.queryValue);
+  final int value;
+  final String queryValue;
+}
 
 class HomeAdvertisement {
   const HomeAdvertisement({
@@ -10,47 +20,53 @@ class HomeAdvertisement {
     required this.destinationUrl,
     required this.startAtUtc,
     required this.endAtUtc,
+    this.placement = HomeAdvertisementPlacement.homeBanner,
   });
 
   final String id;
   final String title;
-  final Uri imageUrl;
+  final Uri? imageUrl;
   final Uri? destinationUrl;
   final DateTime startAtUtc;
   final DateTime endAtUtc;
+  final HomeAdvertisementPlacement placement;
 
-  static HomeAdvertisement? eligible(Object? json) {
+  static HomeAdvertisement? eligible(
+    Object? json, {
+    HomeAdvertisementPlacement placement =
+        HomeAdvertisementPlacement.homeBanner,
+  }) {
     if (json case {
       'id': final String id,
       'title': final String title,
-      'imageUrl': final String image,
       'startAtUtc': final String start,
       'endAtUtc': final String end,
       'isEnabled': true,
-      'placement': 1,
+      'placement': final int placementValue,
       'status': 1,
-    }) {
-      final url = safePublicHttpsUrl(image);
+    } when placementValue == placement.value) {
       final from = DateTime.tryParse(start);
       final to = DateTime.tryParse(end);
       if (id.isEmpty ||
           title.trim().isEmpty ||
-          url == null ||
           from?.isUtc != true ||
           to?.isUtc != true ||
           !to!.isAfter(from!)) {
         return null;
       }
-      final destination = (json as Map)['destinationUrl'];
+      final fields = json as Map;
+      final image = fields['imageUrl'];
+      final destination = fields['destinationUrl'];
       return HomeAdvertisement(
         id: id,
         title: title,
-        imageUrl: url,
+        imageUrl: image is String ? safePublicHttpsUrl(image) : null,
         destinationUrl: destination is String
             ? safePublicHttpsUrl(destination)
             : null,
         startAtUtc: from,
         endAtUtc: to,
+        placement: placement,
       );
     }
     return null;
@@ -63,45 +79,60 @@ class HomeAdvertisementsApi {
   final ApiClient _api;
   final SessionController _session;
 
-  ({String token, String owner, Future<List<HomeAdvertisement>> response})?
-  _pending;
+  final _pending =
+      <
+        HomeAdvertisementPlacement,
+        ({SessionState session, Future<List<HomeAdvertisement>> response})
+      >{};
 
   bool uses(ApiClient api, SessionController session) =>
       identical(_api, api) && identical(_session, session);
 
-  Future<List<HomeAdvertisement>> read() async {
-    final token = _session.accessToken;
-    final owner = _session.state.user?.id;
-    if (token == null || owner == null) {
+  Future<List<HomeAdvertisement>> read() =>
+      _readPlacement(HomeAdvertisementPlacement.homeBanner);
+
+  Future<List<HomeAdvertisement>> readSponsored() =>
+      _readPlacement(HomeAdvertisementPlacement.sponsoredPoi);
+
+  Future<List<HomeAdvertisement>> _readPlacement(
+    HomeAdvertisementPlacement placement,
+  ) async {
+    final state = _session.state;
+    final api = SessionApi(_api, _session);
+    if (!api.isCurrent || _session.currentSessionRejected) {
       throw const ApiException(ApiError.unauthorized);
     }
-    final pending = _pending;
-    if (pending != null && pending.token == token && pending.owner == owner) {
+    final pending = _pending[placement];
+    if (pending != null && identical(pending.session, state)) {
       return pending.response;
     }
     late final Future<List<HomeAdvertisement>> response;
-    response = _read(token, owner).whenComplete(() {
-      if (identical(_pending?.response, response)) _pending = null;
+    response = _read(api, placement).whenComplete(() {
+      if (identical(_pending[placement]?.response, response)) {
+        _pending.remove(placement);
+      }
     });
-    _pending = (token: token, owner: owner, response: response);
+    _pending[placement] = (session: state, response: response);
     return response;
   }
 
-  Future<List<HomeAdvertisement>> _read(String token, String owner) async {
-    final response = await _api.request(
+  Future<List<HomeAdvertisement>> _read(
+    SessionApi api,
+    HomeAdvertisementPlacement placement,
+  ) async {
+    final response = await api.request(
       ApiMethod.get,
       ['api', 'mobile', 'advertisements', 'active'],
-      query: {'placement': 'HomeBanner'},
-      requiresSession: true,
+      query: {'placement': placement.queryValue},
     );
-    if (_session.accessToken != token || _session.state.user?.id != owner) {
+    if (_session.currentSessionRejected) {
       throw const ApiException(ApiError.unauthorized);
     }
     if (response is! List<Object?>) {
       throw const ApiException(ApiError.invalidResponse);
     }
     return response
-        .map(HomeAdvertisement.eligible)
+        .map((item) => HomeAdvertisement.eligible(item, placement: placement))
         .nonNulls
         .toList(growable: false);
   }

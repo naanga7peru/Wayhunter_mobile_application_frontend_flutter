@@ -5,6 +5,8 @@ import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
+import 'package:wayhunter_mobile/features/games/data/game_attempt_adapter.dart';
+import 'package:wayhunter_mobile/features/games/domain/game_attempt_recovery.dart';
 
 import '../domain/games_reader.dart';
 import 'game_navigation.dart';
@@ -62,7 +64,11 @@ class GameDetailsScreen extends StatelessWidget {
           read: () => source.readGame(id),
           builder: (context, details) {
             if (details == null) {
-              return const WayhunterUnavailableView(title: 'Game not found');
+              return const WayhunterUnavailableView(
+                title: 'Game not found',
+                message:
+                    'The game may have expired or been removed from discovery.',
+              );
             }
             final game = details.game;
             if (!game.expiresAt.isAfter(DateTime.now())) {
@@ -83,6 +89,9 @@ class GameDetailsScreen extends StatelessWidget {
                   Text(_remaining(game.expiresAt)),
                   const Text('Creators cannot play or win their own games.'),
                   const Text(
+                    'The server checks player eligibility at start or resume.',
+                  ),
+                  const Text(
                     'Each game can have one eligible Admin-verified winner.',
                   ),
                   const Text(
@@ -92,6 +101,21 @@ class GameDetailsScreen extends StatelessWidget {
                     label: 'Accept Game',
                     onPressed: null,
                   ),
+                  if (details.stageCount > 0)
+                    WayhunterButton.secondary(
+                      label: 'Open read-only play preview',
+                      onPressed: () => _openAttempt(
+                        context,
+                        GameAttemptPreviewArgs(
+                          game.id,
+                          gameExpiresAt: game.expiresAt,
+                        ),
+                      ),
+                    )
+                  else
+                    const Text(
+                      'Stage information is unavailable for this game.',
+                    ),
                 ],
               ),
             );
@@ -117,7 +141,8 @@ class MyGameAttemptsScreen extends StatelessWidget {
       ),
       if (reader case final source?)
         _GameRead(
-          read: source.readMyAttempts,
+          read: GameAttemptAdapter(source).readHistory,
+          loadingLabel: 'Loading game attempts',
           refreshLabel: 'Refresh attempts',
           builder: (context, attempts) => attempts.isEmpty
               ? const WayhunterEmptyView(title: 'No game attempts yet')
@@ -126,20 +151,14 @@ class MyGameAttemptsScreen extends StatelessWidget {
                   spacing: WayhunterLayout.medium,
                   children: [
                     for (final attempt in attempts)
-                      WayhunterSurfaceCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            WayhunterHeader(title: attempt.status.label),
-                            Text('Attempt ID: ${attempt.id}'),
-                            Text('Game ID: ${attempt.gameId}'),
-                            Text('Started: ${_utc(attempt.startedAt)}'),
-                            if (attempt.deadline case final deadline?)
-                              Text('Deadline: ${_utc(deadline)}'),
-                            Text(
-                              'Current step: ${attempt.currentStepNumber} of ${attempt.totalSteps}',
-                            ),
-                          ],
+                      _AttemptSummary(
+                        attempt: attempt,
+                        openProgress: () => _openAttempt(
+                          context,
+                          GameAttemptPreviewArgs(
+                            attempt.gameId,
+                            attemptId: attempt.id,
+                          ),
                         ),
                       ),
                   ],
@@ -149,6 +168,135 @@ class MyGameAttemptsScreen extends StatelessWidget {
         const WayhunterUnavailableView(title: 'Player history unavailable'),
     ],
   );
+}
+
+class GameAttemptPreviewScreen extends StatelessWidget {
+  const GameAttemptPreviewScreen({
+    super.key,
+    required this.reference,
+    required this.adapter,
+    this.now = DateTime.now,
+  });
+
+  final GameAttemptPreviewArgs reference;
+  final GameAttemptAdapter? adapter;
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) => GameContent(
+    children: [
+      const WayhunterHeader(
+        title: 'Game play preview',
+        subtitle: 'Read-only attempt progress',
+      ),
+      if (adapter case final source?) ...[
+        Text(switch (source.availability) {
+          GameAttemptAvailability.liveDisabled =>
+            'Live game attempts are disabled.',
+          GameAttemptAvailability.liveUnavailable =>
+            'Live game attempts are unavailable in this build.',
+        }),
+        const Text(
+          'Live resume, stage clues, and proof submission are unavailable in this build.',
+        ),
+        if (reference.gameExpiresAt case final expiry?
+            when !expiry.isAfter(now()))
+          const WayhunterUnavailableView(title: 'Game has expired'),
+        _GameRead(
+          read: () => source.readProgress(reference, now: now),
+          refreshLabel: 'Refresh attempt status',
+          loadingLabel: 'Loading attempt status',
+          unavailableTitle: 'Recovery unavailable',
+          builder: (_, recovery) => _AttemptProgress(recovery: recovery),
+        ),
+      ] else
+        const WayhunterUnavailableView(
+          title: 'Recovery unavailable',
+          message: 'Sign in to view your attempt history.',
+        ),
+    ],
+  );
+}
+
+class _AttemptProgress extends StatelessWidget {
+  const _AttemptProgress({required this.recovery});
+
+  final GameAttemptRecovery recovery;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: WayhunterLayout.medium,
+    children: [
+      switch (recovery.state) {
+        GameRecoveryState.noAttempt => const WayhunterEmptyView(
+          title: 'No existing attempt',
+          message: 'Your attempt history has no record for this game.',
+        ),
+        GameRecoveryState.progressAvailable => const WayhunterHeader(
+          title: 'Recovery available',
+          subtitle: 'Your latest server-reported progress is shown below.',
+        ),
+        GameRecoveryState.recoveryUnavailable => WayhunterUnavailableView(
+          title: 'Recovery unavailable',
+          message: switch (recovery.attempt?.status) {
+            GameAttemptStatus.completed || GameAttemptStatus.rejected =>
+              'The server reports that this attempt is closed.',
+            GameAttemptStatus.notStarted =>
+              'The server reports that this attempt has yet to start.',
+            _ => 'The server record has no active deadline.',
+          },
+        ),
+        GameRecoveryState.expired => const WayhunterUnavailableView(
+          title: 'Attempt expired',
+          message: 'The game expiry or the attempt deadline has passed.',
+        ),
+        GameRecoveryState.uncertain => const WayhunterUnavailableView(
+          title: 'Attempt status could not be confirmed',
+          message: 'Refresh the history to check for an up-to-date record.',
+        ),
+      },
+      if (recovery.attempt case final attempt?)
+        _AttemptSummary(attempt: attempt),
+    ],
+  );
+}
+
+class _AttemptSummary extends StatelessWidget {
+  const _AttemptSummary({required this.attempt, this.openProgress});
+
+  final MyGameAttempt attempt;
+  final VoidCallback? openProgress;
+
+  @override
+  Widget build(BuildContext context) => WayhunterSurfaceCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        WayhunterHeader(title: attempt.status.label),
+        Text('Attempt ID: ${attempt.id}'),
+        Text('Game ID: ${attempt.gameId}'),
+        Text('Started: ${_utc(attempt.startedAt)}'),
+        if (attempt.deadline case final deadline?)
+          Text('Deadline: ${_utc(deadline)}'),
+        Text(
+          'Current step: ${attempt.currentStepNumber} of ${attempt.totalSteps}',
+        ),
+        if (openProgress case final open?)
+          WayhunterButton.secondary(
+            label: 'View attempt progress',
+            onPressed: open,
+          ),
+      ],
+    ),
+  );
+}
+
+void _openAttempt(BuildContext context, GameAttemptPreviewArgs reference) {
+  if (ModalRoute.of(context)?.isCurrent != true) return;
+  Navigator.of(
+    context,
+  ).pushNamed<void>(gameAttemptPreviewRoute, arguments: reference);
 }
 
 String _utc(DateTime date) => '${date.toString().split('.').first} UTC';
@@ -169,11 +317,15 @@ class _GameRead<T> extends StatefulWidget {
     required this.read,
     required this.builder,
     this.refreshLabel,
+    this.loadingLabel = 'Loading Games data',
+    this.unavailableTitle = 'Games service unavailable',
   });
 
   final Future<T> Function() read;
   final Widget Function(BuildContext, T) builder;
   final String? refreshLabel;
+  final String loadingLabel;
+  final String unavailableTitle;
 
   @override
   State<_GameRead<T>> createState() => _GameReadState<T>();
@@ -181,16 +333,21 @@ class _GameRead<T> extends StatefulWidget {
 
 class _GameReadState<T> extends State<_GameRead<T>> {
   late Future<AsyncSnapshot<T>> _result = _read();
+  bool _loading = false;
 
   Future<AsyncSnapshot<T>> _read() async {
+    _loading = true;
     try {
       return AsyncSnapshot.withData(ConnectionState.done, await widget.read());
     } catch (error, stack) {
       return AsyncSnapshot.withError(ConnectionState.done, error, stack);
+    } finally {
+      _loading = false;
     }
   }
 
   void _retry() {
+    if (_loading || !mounted) return;
     final result = _read();
     setState(() {
       _result = result;
@@ -204,29 +361,44 @@ class _GameReadState<T> extends State<_GameRead<T>> {
     builder: (context, response) {
       final snapshot = response.data;
       if (snapshot == null) {
-        return const WayhunterLoadingView(label: 'Loading Games data');
+        return WayhunterLoadingView(label: widget.loadingLabel);
       }
       if (snapshot.hasError) {
         final error = snapshot.error;
         if (error is ApiException) {
           if (error.kind == ApiError.unavailable || error.statusCode == 503) {
             return WayhunterUnavailableView(
-              title: 'Games service unavailable',
+              title: widget.unavailableTitle,
               action: WayhunterButton.secondary(
                 label: 'Retry',
                 onPressed: _retry,
               ),
             );
           }
-          if (error.kind == ApiError.unauthorized) {
-            return WayhunterErrorView(
-              title: 'An active account is required',
-              onRetry: _retry,
-            );
+          switch (error.kind) {
+            case ApiError.unauthorized:
+              return const WayhunterUnavailableView(
+                title: 'Session expired',
+                message: 'Sign in again to view Games data.',
+              );
+            case ApiError.forbidden:
+              return const WayhunterUnavailableView(
+                title: 'Game access denied',
+              );
+            case ApiError.notFound:
+              return const WayhunterUnavailableView(title: 'Game unavailable');
+            default:
+              break;
           }
         }
         return WayhunterErrorView(
           title: 'Could not load Games data',
+          message:
+              error is ApiException &&
+                  (error.kind == ApiError.network ||
+                      error.kind == ApiError.timeout)
+              ? 'Check your connection and try again.'
+              : null,
           onRetry: _retry,
         );
       }

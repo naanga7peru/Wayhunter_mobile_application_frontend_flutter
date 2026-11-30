@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayhunter_mobile/app/router/app_routes.dart';
 import 'package:wayhunter_mobile/app/wayhunter_app.dart';
+import 'package:wayhunter_mobile/features/home/presentation/views/home_screen.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
 
 void main() {
@@ -73,6 +74,42 @@ void main() {
       await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('Home scroll position survives switching bottom tabs', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 450);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const WayhunterApp());
+    final scrollView = find.descendant(
+      of: find.byType(HomeScreen),
+      matching: find.byType(SingleChildScrollView),
+    );
+    final scrollable = find.descendant(
+      of: scrollView,
+      matching: find.byType(Scrollable),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Game'),
+      120,
+      scrollable: scrollable.first,
+    );
+    await tester.pumpAndSettle();
+    final before = tester.state<ScrollableState>(scrollable.first);
+    expect(before.position.pixels, greaterThan(0));
+
+    await tester.tap(find.text('Game').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+
+    final after = tester.state<ScrollableState>(scrollable.first);
+    expect(after.position.pixels, greaterThan(0));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

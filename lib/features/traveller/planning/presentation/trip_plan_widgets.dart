@@ -3,6 +3,7 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/data/trip_plans_api.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
 
 String tripError(Object? error) => switch (error) {
@@ -31,10 +32,16 @@ bool tripMutationUncertain(Object error) =>
     };
 
 class TripContent extends StatelessWidget {
-  const TripContent({super.key, required this.title, required this.children});
+  const TripContent({
+    super.key,
+    required this.title,
+    required this.children,
+    this.controller,
+  });
 
   final String title;
   final List<Widget> children;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -44,6 +51,7 @@ class TripContent extends StatelessWidget {
           maxWidth: WayhunterLayout.contentWidth,
         ),
         child: ListView(
+          controller: controller,
           padding: const EdgeInsets.all(WayhunterLayout.pagePadding),
           children: [
             WayhunterHeader(title: title),
@@ -55,6 +63,24 @@ class TripContent extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+class TripAccountView extends StatelessWidget {
+  const TripAccountView({super.key, required this.api, required this.builder});
+
+  final TripPlansApi api;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: api.sessionChanges,
+    builder: (context, _) => api.canShowPrivateData
+        ? builder(context)
+        : const WayhunterUnavailableView(
+            title: 'Trip access unavailable',
+            message: 'Sign in again to access your trip plans.',
+          ),
   );
 }
 

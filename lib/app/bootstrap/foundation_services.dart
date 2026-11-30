@@ -2,7 +2,10 @@ import 'package:flutter/widgets.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
+import 'package:wayhunter_mobile/features/memories/data/trip_memory_create_recovery.dart';
+import 'package:wayhunter_mobile/features/traveller/active_trip/data/current_trip_session_discovery.dart';
 import 'package:wayhunter_mobile/features/traveller/active_trip/data/trip_recovery_store.dart';
+import 'package:wayhunter_mobile/features/traveller/planning/data/ai_trip_generator.dart';
 
 class FoundationServices extends InheritedWidget {
   const FoundationServices({
@@ -15,6 +18,10 @@ class FoundationServices extends InheritedWidget {
     this.capture = const UnavailableDeviceServices(),
     this.uploads = const UnavailableDeviceServices(),
     this.tripRecovery,
+    this.memoryRecovery,
+    this.tripSessionDiscovery,
+    this.aiTripGenerationSource = const PreviewAiTripGenerationSource(),
+    this.enableHomeDashboardReads = false,
     required super.child,
   });
 
@@ -26,6 +33,10 @@ class FoundationServices extends InheritedWidget {
   final LiveMediaCapture capture;
   final MediaUploadMonitor uploads;
   final TripRecoveryStore? tripRecovery;
+  final MemoryCreateRecoveryStore? memoryRecovery;
+  final CurrentTripSessionDiscovery? tripSessionDiscovery;
+  final AiTripGenerationSource aiTripGenerationSource;
+  final bool enableHomeDashboardReads;
 
   static FoundationServices of(BuildContext context) {
     final services = context
@@ -45,5 +56,9 @@ class FoundationServices extends InheritedWidget {
       maps != oldWidget.maps ||
       capture != oldWidget.capture ||
       uploads != oldWidget.uploads ||
-      tripRecovery != oldWidget.tripRecovery;
+      tripRecovery != oldWidget.tripRecovery ||
+      memoryRecovery != oldWidget.memoryRecovery ||
+      tripSessionDiscovery != oldWidget.tripSessionDiscovery ||
+      aiTripGenerationSource != oldWidget.aiTripGenerationSource ||
+      enableHomeDashboardReads != oldWidget.enableHomeDashboardReads;
 }

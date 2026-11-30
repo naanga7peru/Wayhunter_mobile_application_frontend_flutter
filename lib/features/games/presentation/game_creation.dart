@@ -1,26 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
+import 'package:wayhunter_mobile/features/games/data/game_preview_drafts.dart';
+import 'package:wayhunter_mobile/features/games/domain/game_draft.dart';
 import 'package:wayhunter_mobile/features/games/presentation/game_navigation.dart';
 import 'package:wayhunter_mobile/shared/presentation/person2_content.dart';
 
-class _GameDraft {
-  String title = '';
-  String description = '';
-  String district = '';
-  String durationMinutes = '';
-  final stages = [_StageDraft()];
-}
+enum _CreatorStep { details, stages, review }
 
-class _StageDraft {
-  String hint = '';
+class _StageInput {
+  _StageInput([this.hint = '']);
+
+  String hint;
 }
 
 class CreateGameScreen extends StatefulWidget {
-  const CreateGameScreen({super.key});
+  const CreateGameScreen({
+    super.key,
+    required this.workspace,
+    required this.isCurrent,
+    this.draft,
+  });
+
+  final GamePreviewDrafts workspace;
+  final bool Function() isCurrent;
+  final GamePreviewDraft? draft;
 
   @override
   State<CreateGameScreen> createState() => _CreateGameScreenState();
@@ -28,64 +36,184 @@ class CreateGameScreen extends StatefulWidget {
 
 class _CreateGameScreenState extends State<CreateGameScreen> {
   final _form = GlobalKey<FormState>();
-  final _draft = _GameDraft();
+  late GamePreviewDraft? _saved = widget.draft;
+  late final _initial = widget.draft?.input;
+  late final _title = TextEditingController(text: _initial?.title);
+  late final _description = TextEditingController(text: _initial?.description);
+  late final _duration = TextEditingController(
+    text: _initial?.durationMinutes.toString(),
+  );
+  late final _stages = [
+    if (_initial case final initial?)
+      for (final stage in initial.stages) _StageInput(stage.textHint ?? '')
+    else
+      _StageInput(),
+  ];
+
+  _CreatorStep _step = _CreatorStep.details;
+  GameDraftInput? _reviewed;
+  ApiException? _error;
+  bool _busy = false;
+  bool _blocked = false;
+
+  bool get _canAct =>
+      mounted &&
+      widget.isCurrent() &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    _duration.dispose();
+    super.dispose();
+  }
 
   void _openStages() {
-    if (!validatePerson2Draft(_form.currentState!)) return;
+    if (_step == _CreatorStep.details &&
+        _canAct &&
+        validatePerson2Draft(_form.currentState!)) {
+      _show(_CreatorStep.stages);
+    }
+  }
+
+  void _review() {
+    if (_step != _CreatorStep.stages ||
+        !_canAct ||
+        !validatePerson2Draft(_form.currentState!)) {
+      return;
+    }
+    final description = _description.text.trim();
+    final snapshot = GameDraftInput(
+      title: _title.text.trim(),
+      description: description.isEmpty ? null : description,
+      durationMinutes: GameDraftInput.parseDuration(_duration.text)!,
+      stages: [
+        for (final (index, stage) in _stages.indexed)
+          GameDraftStage(index + 1, textHint: stage.hint.trim()),
+      ],
+    );
     FocusScope.of(context).unfocus();
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => _StagesScreen(draft: _draft)),
+    setState(() {
+      _reviewed = snapshot;
+      _step = _CreatorStep.review;
+      if (!_blocked) _error = null;
+    });
+  }
+
+  void _show(_CreatorStep step) {
+    FocusScope.of(context).unfocus();
+    setState(() => _step = step);
+  }
+
+  void _moveStage(int from, int to) {
+    FocusScope.of(context).unfocus();
+    setState(() => _stages.insert(to, _stages.removeAt(from)));
+  }
+
+  Future<void> _run<T>(
+    Future<T> Function() action,
+    void Function(T) onSuccess,
+  ) async {
+    if (_busy || _blocked || !_canAct) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = await action();
+      if (_canAct) setState(() => onSuccess(result));
+    } on ApiException catch (error) {
+      if (_canAct) {
+        setState(() {
+          _error = error;
+          _blocked = switch (error.kind) {
+            ApiError.rejected || ApiError.unavailable => false,
+            _ => true,
+          };
+        });
+      }
+    } finally {
+      if (mounted && widget.isCurrent()) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save(GameDraftInput data) async {
+    if (_step != _CreatorStep.review ||
+        !identical(_reviewed, data) ||
+        identical(_saved?.input, data)) {
+      return;
+    }
+    await _run(
+      () => widget.workspace.save(data, current: _saved),
+      (draft) => _saved = draft,
     );
   }
 
-  @override
-  Widget build(BuildContext context) => Form(
+  Future<void> _discard() => _run(
+    () async {
+      final confirmed = await showWayhunterConfirmation(
+        context,
+        title: 'Discard demo draft?',
+        message: 'This removes the draft from this session.',
+        confirmLabel: 'Discard draft',
+        destructive: true,
+      );
+      if (!confirmed || !_canAct) return false;
+      if (_saved case final saved?) await widget.workspace.discard(saved);
+      return true;
+    },
+    (discarded) {
+      if (discarded) Navigator.of(context).pop();
+    },
+  );
+
+  Widget _detailsPage() => Form(
     key: _form,
     child: GameContent(
       children: [
-        const WayhunterHeader(
-          title: 'Create Game',
-          subtitle: 'This draft is kept while the creation flow is open.',
+        WayhunterHeader(
+          title: _saved == null ? 'Create Game' : 'Edit demo game draft',
+          subtitle: 'Demo drafts are available for this session only.',
         ),
         Person2DraftField(
           label: 'Game title',
           hint: 'Give players a short, memorable title',
-          onChanged: (value) => _draft.title = value.trim(),
-          validator: (value) => _required(value, 'Enter a game title.'),
+          controller: _title,
+          validator: (value) => _validateText(
+            value,
+            GameDraftInput.titleLimit,
+            requiredMessage: 'Enter a game title.',
+          ),
         ),
         Person2DraftField(
           label: 'Description',
-          hint: 'Describe the challenge players will explore',
+          hint: 'Optional details about the challenge',
           maxLines: 5,
           textInputAction: TextInputAction.newline,
           keyboardType: TextInputType.multiline,
-          onChanged: (value) => _draft.description = value.trim(),
-          validator: (value) => _required(value, 'Enter a description.'),
-        ),
-        Person2DraftField(
-          label: 'District',
-          hint: 'Enter the district where players will look',
-          onChanged: (value) => _draft.district = value.trim(),
-          validator: (value) => _required(value, 'Enter a district.'),
+          controller: _description,
+          validator: (value) =>
+              _validateText(value, GameDraftInput.descriptionLimit),
         ),
         Person2DraftField(
           label: 'Play duration (minutes)',
           hint: 'For example, 30',
           textInputAction: TextInputAction.done,
           keyboardType: TextInputType.number,
-          onChanged: (value) => _draft.durationMinutes = value.trim(),
+          controller: _duration,
           validator: (value) {
-            final input = (value ?? '').trim();
-            if (!RegExp(r'^[0-9]+$').hasMatch(input) ||
-                (int.tryParse(input) ?? 0) <= 0) {
-              return 'Enter a positive whole number of minutes.';
-            }
-            return null;
+            final text = (value ?? '').trim();
+            if (GameDraftInput.parseDuration(text) != null) return null;
+            final integer = int.tryParse(text);
+            return integer != null && integer > GameDraftInput.maxInt32
+                ? 'Use at most 2147483647 minutes.'
+                : 'Enter a positive whole number of minutes.';
           },
         ),
         const WayhunterUnavailableView(
           title: 'Cover image unavailable',
-          message: 'Cover images require a connected media service.',
+          message: 'The game draft service has no cover image field.',
         ),
         WayhunterButton.primary(
           label: 'Stages and Hints',
@@ -94,72 +222,143 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
       ],
     ),
   );
-}
 
-class _StagesScreen extends StatefulWidget {
-  const _StagesScreen({required this.draft});
+  Widget _stagesPage() => Form(
+    key: _form,
+    child: GameContent(
+      children: [
+        const WayhunterHeader(
+          title: 'Stages and Hints',
+          subtitle:
+              'Add a text clue for each stage in the order players will see it.',
+        ),
+        for (final (index, stage) in _stages.indexed)
+          _StageEditor(
+            key: ObjectKey(stage),
+            stage: stage,
+            number: index + 1,
+            onMoveUp: index > 0 ? () => _moveStage(index, index - 1) : null,
+            onMoveDown: index < _stages.length - 1
+                ? () => _moveStage(index, index + 1)
+                : null,
+            onRemove: _stages.length > 1
+                ? () => setState(() => _stages.removeAt(index))
+                : null,
+          ),
+        const WayhunterUnavailableView(
+          title: 'Clue images unavailable',
+          message: 'Creator gallery clues require verified media references.',
+        ),
+        WayhunterButton.secondary(
+          label: 'Add stage',
+          onPressed: () => setState(() => _stages.add(_StageInput())),
+        ),
+        WayhunterButton.primary(label: 'Review Game', onPressed: _review),
+      ],
+    ),
+  );
 
-  final _GameDraft draft;
+  Widget _reviewPage(GameDraftInput draft) => GameContent(
+    children: [
+      const WayhunterHeader(
+        title: 'Review Game',
+        subtitle:
+            'Demo draft for this session. Check the details and clue order.',
+      ),
+      WayhunterSurfaceCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: WayhunterLayout.small,
+          children: [
+            Text(draft.title, style: Theme.of(context).textTheme.titleLarge),
+            if (draft.description case final description?) Text(description),
+            Text('Play duration ${draft.durationMinutes} minutes'),
+          ],
+        ),
+      ),
+      for (final stage in draft.stages)
+        WayhunterSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: WayhunterLayout.small,
+            children: [
+              Text(
+                'Stage ${stage.stepNumber}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(stage.textHint!),
+            ],
+          ),
+        ),
+      if (_error case final error?)
+        Semantics(liveRegion: true, child: Text(_draftError(error))),
+      if (_busy) const WayhunterLoadingView(label: 'Updating demo game draft'),
+      if (identical(_saved?.input, draft))
+        const WayhunterStatusIndicator(
+          label: 'Demo game draft saved for this session',
+        )
+      else
+        WayhunterButton.primary(
+          label: 'Save demo draft',
+          onPressed: _busy || _blocked ? null : () => _save(draft),
+        ),
+      WayhunterButton.secondary(
+        label: 'Edit game details',
+        onPressed: _busy ? null : () => _show(_CreatorStep.details),
+      ),
+      WayhunterButton.secondary(
+        label: 'Edit stages and hints',
+        onPressed: _busy ? null : () => _show(_CreatorStep.stages),
+      ),
+      WayhunterButton.secondary(
+        label: 'Discard demo draft',
+        onPressed: _busy || _blocked ? null : _discard,
+      ),
+      const WayhunterUnavailableView(
+        title: 'Admin submission unavailable in the demo',
+      ),
+      const WayhunterButton.primary(
+        label: 'Submit for Admin review',
+        onPressed: null,
+      ),
+    ],
+  );
+
+  String _draftError(ApiException error) => switch (error.kind) {
+    ApiError.unauthorized => 'Your session ended. Sign in again.',
+    ApiError.forbidden => 'Your account cannot change this draft.',
+    ApiError.notFound =>
+      'This demo draft is unavailable. Open Demo drafts again.',
+    ApiError.conflict =>
+      'This draft changed. Open Demo drafts again before editing.',
+    ApiError.rejected =>
+      'Check the game details and clues before trying again.',
+    ApiError.unavailable => 'The draft workspace is unavailable. Try again.',
+    _ =>
+      'The change could not be confirmed. Check Demo drafts before trying again.',
+  };
 
   @override
-  State<_StagesScreen> createState() => _StagesScreenState();
-}
-
-class _StagesScreenState extends State<_StagesScreen> {
-  final _form = GlobalKey<FormState>();
-  List<_StageDraft> get _stages => widget.draft.stages;
-
-  void _moveStage(int from, int to) {
-    FocusScope.of(context).unfocus();
-    setState(() => _stages.insert(to, _stages.removeAt(from)));
-  }
-
-  void _review() {
-    if (!validatePerson2Draft(_form.currentState!)) return;
-    FocusScope.of(context).unfocus();
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => _ReviewGameScreen(draft: widget.draft),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => WayhunterPageScaffold(
-    appBar: AppBar(),
-    body: Form(
-      key: _form,
-      child: GameContent(
-        children: [
-          const WayhunterHeader(
-            title: 'Stages and Hints',
-            subtitle:
-                'Add a clue for each stage in the order players will see it.',
-          ),
-          for (var index = 0; index < _stages.length; index++)
-            _StageEditor(
-              key: ObjectKey(_stages[index]),
-              stage: _stages[index],
-              number: index + 1,
-              onMoveUp: index > 0 ? () => _moveStage(index, index - 1) : null,
-              onMoveDown: index < _stages.length - 1
-                  ? () => _moveStage(index, index + 1)
-                  : null,
-              onRemove: _stages.length > 1
-                  ? () => setState(() => _stages.removeAt(index))
-                  : null,
-            ),
-          const WayhunterUnavailableView(
-            title: 'Clue images unavailable',
-            message: 'Creator gallery clues require a connected media service.',
-          ),
-          WayhunterButton.secondary(
-            label: 'Add stage',
-            onPressed: () => setState(() => _stages.add(_StageDraft())),
-          ),
-          WayhunterButton.primary(label: 'Review Game', onPressed: _review),
-        ],
-      ),
+  Widget build(BuildContext context) => PopScope<void>(
+    canPop: !_busy && _step == _CreatorStep.details,
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop || _busy) return;
+      switch (_step) {
+        case _CreatorStep.details:
+          break;
+        case _CreatorStep.stages:
+          _show(_CreatorStep.details);
+        case _CreatorStep.review:
+          _show(_CreatorStep.stages);
+      }
+    },
+    child: KeyedSubtree(
+      key: ValueKey(_step),
+      child: switch (_step) {
+        _CreatorStep.details => _detailsPage(),
+        _CreatorStep.stages => _stagesPage(),
+        _CreatorStep.review => _reviewPage(_reviewed!),
+      },
     ),
   );
 }
@@ -174,7 +373,7 @@ class _StageEditor extends StatefulWidget {
     required this.onRemove,
   });
 
-  final _StageDraft stage;
+  final _StageInput stage;
   final int number;
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
@@ -229,73 +428,19 @@ class _StageEditorState extends State<_StageEditor> {
           controller: _hint,
           keyboardType: TextInputType.multiline,
           onChanged: (value) => widget.stage.hint = value,
-          validator: (value) =>
-              _required(value, 'Enter a hint for this stage.'),
+          validator: (value) => _validateText(
+            value,
+            GameDraftStage.textLimit,
+            requiredMessage: 'Enter a hint for this stage.',
+          ),
         ),
       ],
     ),
   );
 }
 
-class _ReviewGameScreen extends StatelessWidget {
-  const _ReviewGameScreen({required this.draft});
-
-  final _GameDraft draft;
-
-  @override
-  Widget build(BuildContext context) => WayhunterPageScaffold(
-    appBar: AppBar(),
-    body: GameContent(
-      children: [
-        const WayhunterHeader(
-          title: 'Review Game',
-          subtitle: 'Check the game details and clue order.',
-        ),
-        WayhunterSurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: WayhunterLayout.small,
-            children: [
-              Text(draft.title, style: Theme.of(context).textTheme.titleLarge),
-              Text(draft.description),
-              Text('District: ${draft.district}'),
-              Text('Play duration: ${draft.durationMinutes} minutes'),
-              const Text('Cover image unavailable'),
-            ],
-          ),
-        ),
-        for (final (index, stage) in draft.stages.indexed)
-          WayhunterSurfaceCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: WayhunterLayout.small,
-              children: [
-                Text(
-                  'Stage ${index + 1}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                Text(stage.hint.trim()),
-                const Text('Clue image unavailable'),
-              ],
-            ),
-          ),
-        WayhunterButton.secondary(
-          label: 'Edit stages and hints',
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        const WayhunterUnavailableView(
-          title: 'Submission unavailable',
-          message:
-              'Submitting for Admin review requires the connected game and media services.',
-        ),
-        const WayhunterButton.primary(
-          label: 'Submit for Admin review',
-          onPressed: null,
-        ),
-      ],
-    ),
-  );
+String? _validateText(String? value, int max, {String? requiredMessage}) {
+  final length = (value ?? '').trim().length;
+  if (length == 0) return requiredMessage;
+  return length > max ? 'Use at most $max characters.' : null;
 }
-
-String? _required(String? value, String message) =>
-    (value ?? '').trim().isEmpty ? message : null;

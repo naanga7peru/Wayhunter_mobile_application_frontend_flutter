@@ -17,6 +17,87 @@ HomeAdvertisement _advertisement(String title) => HomeAdvertisement(
 );
 
 void main() {
+  testWidgets('sponsored invalid or missing image keeps useful safe content', (
+    tester,
+  ) async {
+    for (final image in [null, 'http://images.example.invalid/sponsor.png']) {
+      final ad = HomeAdvertisement.eligible({
+        'id': 'sponsor',
+        'title': 'Sponsored place',
+        'imageUrl': ?image,
+        'destinationUrl': 'https://owner@unsafe.example.invalid/offer',
+        'startAtUtc': '2026-01-01T00:00:00Z',
+        'endAtUtc': '2099-01-01T00:00:00Z',
+        'isEnabled': true,
+        'placement': 2,
+        'status': 1,
+      }, placement: HomeAdvertisementPlacement.sponsoredPoi)!;
+      await tester.pumpWidget(
+        _app(
+          HomeBanner(
+            advertisements: [ad],
+            placement: HomeAdvertisementPlacement.sponsoredPoi,
+            openDestination: (_) async => fail('Unsafe URL cannot be launched'),
+          ),
+        ),
+      );
+      expect(find.text('Sponsored place'), findsOneWidget);
+      expect(find.text('Sponsored image unavailable'), findsOneWidget);
+      expect(find.text('External link unavailable'), findsOneWidget);
+      expect(find.text('Open sponsor link'), findsNothing);
+      expect(find.byType(Image), findsNothing);
+    }
+  });
+
+  testWidgets('sponsor image stays separate from verified link and failures', (
+    tester,
+  ) async {
+    final image = Uri.https('images.example.invalid', '/sponsor.png');
+    final url = Uri.https('sponsor.example.invalid', '/offer');
+    final launched = <Uri>[];
+    final ad = HomeAdvertisement(
+      id: 'sponsor',
+      title: 'Sponsored place',
+      imageUrl: image,
+      destinationUrl: url,
+      startAtUtc: DateTime.utc(2026),
+      endAtUtc: DateTime.utc(2099),
+      placement: HomeAdvertisementPlacement.sponsoredPoi,
+    );
+    await tester.pumpWidget(
+      _app(
+        HomeBanner(
+          advertisements: [ad],
+          placement: HomeAdvertisementPlacement.sponsoredPoi,
+          openDestination: (uri) async {
+            launched.add(uri);
+            return false;
+          },
+        ),
+      ),
+    );
+    final imageWidget = tester.widget<Image>(find.byType(Image));
+    expect((imageWidget.image as NetworkImage).url, image.toString());
+    expect(find.text('Loading image'), findsOneWidget);
+    await tester.runAsync(() async {
+      final stream = imageWidget.image.resolve(ImageConfiguration.empty);
+      final settled = Completer<void>();
+      final listener = ImageStreamListener(
+        (_, _) => settled.complete(),
+        onError: (_, _) => settled.complete(),
+      );
+      stream.addListener(listener);
+      await settled.future;
+      stream.removeListener(listener);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Sponsored image unavailable'), findsOneWidget);
+    await tester.tap(find.text('Open sponsor link'));
+    await tester.pumpAndSettle();
+    expect(launched, [url]);
+    expect(find.text('Could not open advertisement link'), findsOneWidget);
+  });
+
   testWidgets('rotates advertisements every three seconds by default', (
     tester,
   ) async {
