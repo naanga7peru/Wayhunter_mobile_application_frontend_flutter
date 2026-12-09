@@ -22,6 +22,7 @@ class FoundationServices extends InheritedWidget {
     this.tripSessionDiscovery,
     this.aiTripGenerationSource = const PreviewAiTripGenerationSource(),
     this.enableHomeDashboardReads = false,
+    this.enableLocalWalletWrites = false,
     required super.child,
   });
 
@@ -37,6 +38,7 @@ class FoundationServices extends InheritedWidget {
   final CurrentTripSessionDiscovery? tripSessionDiscovery;
   final AiTripGenerationSource aiTripGenerationSource;
   final bool enableHomeDashboardReads;
+  final bool enableLocalWalletWrites;
 
   static FoundationServices of(BuildContext context) {
     final services = context
@@ -60,5 +62,6 @@ class FoundationServices extends InheritedWidget {
       memoryRecovery != oldWidget.memoryRecovery ||
       tripSessionDiscovery != oldWidget.tripSessionDiscovery ||
       aiTripGenerationSource != oldWidget.aiTripGenerationSource ||
-      enableHomeDashboardReads != oldWidget.enableHomeDashboardReads;
+      enableHomeDashboardReads != oldWidget.enableHomeDashboardReads ||
+      enableLocalWalletWrites != oldWidget.enableLocalWalletWrites;
 }

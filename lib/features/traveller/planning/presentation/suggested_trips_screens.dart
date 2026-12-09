@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/app/router/app_routes.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_controls.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
@@ -9,8 +10,8 @@ import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_e
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_plan_widgets.dart';
 import 'package:wayhunter_mobile/shared/domain/models/navigation_refs.dart';
 
-const suggestedTripsRoute = 'traveller.suggestedTrips';
-const suggestedTripDetailsRoute = 'traveller.suggestedTripDetails';
+const suggestedTripsRoute = AppRoutes.suggestedTrips;
+const suggestedTripDetailsRoute = AppRoutes.suggestedTripDetails;
 
 class SuggestedTripsScreen extends StatefulWidget {
   const SuggestedTripsScreen({super.key, required this.api});

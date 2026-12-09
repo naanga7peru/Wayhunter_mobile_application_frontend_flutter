@@ -2,6 +2,7 @@ typedef PublicGame = ({
   String id,
   String title,
   String? description,
+  String? district,
   int durationMinutes,
   DateTime publishedAt,
   DateTime expiresAt,
@@ -26,8 +27,21 @@ typedef MyGameAttempt = ({
   DateTime startedAt,
   DateTime? deadline,
   GameAttemptStatus status,
+  bool isVerifiedWinner,
+  int? rewardCoins,
   int currentStepNumber,
   int totalSteps,
+});
+
+typedef CurrentGameStage = ({
+  String attemptId,
+  String gameId,
+  int currentStepNumber,
+  int totalSteps,
+  String progressStatus,
+  DateTime deadline,
+  List<String> textHints,
+  bool hasPhotoHint,
 });
 
 enum GameCreationStatus {
@@ -56,9 +70,10 @@ class CreatedGameSummary {
 }
 
 abstract interface class GamesReader {
-  Future<List<PublicGame>> readGames();
+  Future<List<PublicGame>> readGames({String? district});
   Future<PublicGameDetails?> readGame(String id);
   Future<List<MyGameAttempt>> readMyAttempts();
+  Future<List<CreatedGameSummary>> readMyGames();
 }
 
 final _guid = RegExp(

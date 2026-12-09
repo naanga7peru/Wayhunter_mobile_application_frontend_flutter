@@ -266,6 +266,73 @@ void main() {
     });
   }
 
+  test('request list maps owner-scoped summaries and query filters', () async {
+    transport.respond = (_) => _json({
+      'ownerUserId': 'owner',
+      'page': 2,
+      'pageSize': 10,
+      'totalCount': 11,
+      'items': [
+        {
+          'requestId': _id,
+          'costCoins': 10000,
+          'status': 1,
+          'requestedAtUtc': _time,
+        },
+      ],
+    });
+    final result = await repo.listRequests(
+      page: 2,
+      pageSize: 10,
+      issuedOnly: true,
+    );
+    expect(result.page, 2);
+    expect(result.totalCount, 11);
+    expect(result.items.single.status, VoucherRequestStatus.pending);
+    expect(transport.calls.single.uri.queryParameters, {
+      'page': '2',
+      'pageSize': '10',
+      'issuedOnly': 'true',
+    });
+  });
+
+  test('request list enforces the server page-size limit locally', () async {
+    await expectLater(repo.listRequests(pageSize: 51), throwsArgumentError);
+    expect(transport.calls, isEmpty);
+  });
+
+  test('request list rejects wrong owner and malformed statuses', () async {
+    transport.respond = (_) => _json({
+      'ownerUserId': 'other-owner',
+      'page': 1,
+      'pageSize': 20,
+      'totalCount': 0,
+      'items': <Object?>[],
+    });
+    await expectLater(
+      repo.listRequests(),
+      throwsA(_error(ApiError.invalidResponse)),
+    );
+    transport.respond = (_) => _json({
+      'ownerUserId': 'owner',
+      'page': 1,
+      'pageSize': 20,
+      'totalCount': 1,
+      'items': [
+        {
+          'requestId': _id,
+          'costCoins': 10000,
+          'status': 99,
+          'requestedAtUtc': _time,
+        },
+      ],
+    });
+    await expectLater(
+      repo.listRequests(),
+      throwsA(_error(ApiError.invalidResponse)),
+    );
+  });
+
   for (final status in VoucherIssuanceStatus.values) {
     test('voucher decodes ${status.name} and limits secret exposure', () async {
       final dto = _voucher(status.index + 1);

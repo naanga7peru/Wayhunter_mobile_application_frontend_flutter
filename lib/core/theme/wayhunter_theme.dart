@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/core/widgets/wayhunter_royal_gold.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 
 class WayhunterTheme {
@@ -19,9 +20,24 @@ class WayhunterTheme {
     );
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(WayhunterLayout.controlRadius),
-      borderSide: const BorderSide(color: WayhunterColors.mutedInk),
+      borderSide: const BorderSide(color: ImperialDesign.sapphire),
     );
     return base.copyWith(
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: ImperialPageTransition(),
+          TargetPlatform.iOS: ImperialPageTransition(),
+          TargetPlatform.windows: ImperialPageTransition(),
+          TargetPlatform.macOS: ImperialPageTransition(),
+          TargetPlatform.linux: ImperialPageTransition(),
+          TargetPlatform.fuchsia: ImperialPageTransition(),
+        },
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: Color(0xFF06469C),
+        circularTrackColor: Color(0xFFFFE5A0),
+        linearTrackColor: Color(0xFFDCEEFF),
+      ),
       scaffoldBackgroundColor: WayhunterColors.surface,
       textTheme: base.textTheme
           .apply(
@@ -55,20 +71,24 @@ class WayhunterTheme {
       ),
       navigationBarTheme: const NavigationBarThemeData(
         backgroundColor: WayhunterColors.surface,
-        indicatorColor: Color(0xFFCCE5DD),
+        indicatorColor: Color(0xFFD5E9FF),
       ),
       cardTheme: CardThemeData(
         color: WayhunterColors.glass,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(WayhunterLayout.cardRadius),
+          borderRadius: ImperialDesign.cardRadius,
           side: const BorderSide(color: WayhunterColors.border),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: WayhunterColors.surface,
+        fillColor: Colors.white,
         border: fieldBorder,
         enabledBorder: fieldBorder,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(WayhunterLayout.controlRadius),
+          borderSide: const BorderSide(color: ImperialDesign.blue, width: 2),
+        ),
         contentPadding: const EdgeInsets.all(WayhunterLayout.large),
         errorMaxLines: 3,
       ),
@@ -94,6 +114,11 @@ class WayhunterTheme {
   }
 
   static ThemeData get dark => ThemeData(
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: Color(0xFF64B5F6),
+      circularTrackColor: Color(0xFFB8860B),
+      linearTrackColor: Color(0xFF243C59),
+    ),
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: ColorScheme.fromSeed(

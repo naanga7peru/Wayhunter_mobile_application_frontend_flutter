@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -109,7 +110,7 @@ void main() {
     await _pump(tester, const WayhunterApp());
     await _tap(tester, 'Profile');
     await _tap(tester, 'Wallet');
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
     expect(find.textContaining('Sample data'), findsNothing);
     for (final page in [
       'Transaction History',
@@ -118,12 +119,16 @@ void main() {
     ]) {
       await _tap(tester, page);
       expect(find.text(page), findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
       await _back(tester);
     }
     await _back(tester);
     expect(
-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      tester
+          .widget<WayhunterAnimatedNavigationBar>(
+            find.byType(WayhunterAnimatedNavigationBar),
+          )
+          .selectedIndex,
       3,
     );
   });

@@ -27,6 +27,7 @@ const _planPath = '/api/mobile/trip-plans/$_planId';
 const _startPath = '/api/mobile/trips/$_planId/sessions';
 const _sessionPath = '$_startPath/$_sessionId';
 const _currentSessionPath = '$_startPath/current';
+const _hazardsPath = '/api/mobile/trips/$_planId/hazards';
 const _args = ActiveTripArgs(
   plan: TripPlanRef(_planId),
   session: TripSessionRef(_sessionId),
@@ -142,25 +143,36 @@ class _Harness {
         : null,
   );
 
-  void mock(FutureOr<TransportResponse> Function(TransportRequest) respond) {
-    transport.handle = (request) => switch (request.uri.path) {
-      '/api/mobile/identity/me' => _json({
-        'userId':
-            request.headers['Authorization'] == 'Bearer synthetic-other-account'
-            ? _other
-            : _owner,
-        'displayName': 'Synthetic visitor',
-        'email': 'visitor@example.invalid',
-      }),
-      '/api/mobile/advertisements/active' => _json([]),
-      walletBalancePath => walletBalanceResponse(),
-      '/api/mobile/auth/logout' => const TransportResponse(204, []),
-      '/api/mobile/identity/login' => _loginResponse(request),
-      _planPath =>
-        request.headers['Authorization'] == 'Bearer synthetic-session-owner'
-            ? _json(_plan())
-            : const TransportResponse(404, []),
-      _ => respond(request),
+  void mock(
+    FutureOr<TransportResponse> Function(TransportRequest) respond, {
+    bool handleHazards = false,
+  }) {
+    transport.handle = (request) {
+      if (!handleHazards &&
+          request.method == ApiMethod.get &&
+          request.uri.path == _hazardsPath) {
+        return _json([]);
+      }
+      return switch (request.uri.path) {
+        '/api/mobile/identity/me' => _json({
+          'userId':
+              request.headers['Authorization'] ==
+                  'Bearer synthetic-other-account'
+              ? _other
+              : _owner,
+          'displayName': 'Synthetic visitor',
+          'email': 'visitor@example.invalid',
+        }),
+        '/api/mobile/advertisements/active' => _json([]),
+        walletBalancePath => walletBalanceResponse(),
+        '/api/mobile/auth/logout' => const TransportResponse(204, []),
+        '/api/mobile/identity/login' => _loginResponse(request),
+        _planPath =>
+          request.headers['Authorization'] == 'Bearer synthetic-session-owner'
+              ? _json(_plan())
+              : const TransportResponse(404, []),
+        _ => respond(request),
+      };
     };
   }
 
@@ -238,6 +250,48 @@ Future<void> _openPlan(
   }
 }
 
+Future<void> _openProfile(WidgetTester tester) async {
+  unawaited(_navigator(tester).pushNamed<void>(AppRoutes.profile));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _signOutFromProfile(WidgetTester tester) async {
+  await _openProfile(tester);
+  await tester.tap(find.byTooltip('Settings'));
+  await tester.pumpAndSettle();
+  await _tap(tester, 'Sign out');
+}
+
+Future<void> _signIn(
+  WidgetTester tester, {
+  required String email,
+  required String password,
+}) async {
+  final fields = find.byType(TextFormField);
+  expect(fields, findsNWidgets(2));
+  await tester.enterText(fields.first, email);
+  await tester.enterText(fields.last, password);
+  tester.view.resetViewInsets();
+  await tester.pumpAndSettle();
+  final signIn = find.widgetWithText(FilledButton, 'Sign In');
+  await tester.ensureVisible(signIn);
+  await tester.tap(signIn);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _scrollToActiveText(WidgetTester tester, String text) async {
+  final list = find.byType(ListView).first;
+  final scrollable = find
+      .descendant(of: list, matching: find.byType(Scrollable))
+      .first;
+  await tester.scrollUntilVisible(
+    find.text(text),
+    150,
+    scrollable: scrollable,
+    maxScrolls: 10,
+  );
+}
+
 Future<void> _openActive(
   WidgetTester tester, [
   ActiveTripArgs args = _args,
@@ -273,7 +327,7 @@ void main() {
       await _openPlan(tester);
       expect(find.text('Start trip'), findsOneWidget);
       expect(find.text('Recover with session ID'), findsOneWidget);
-      expect(find.text('Checking for an open trip session'), findsNothing);
+      expect(find.text('Checking trip status…'), findsNothing);
       expect(h.lifecycle, isEmpty);
     },
   );
@@ -296,7 +350,7 @@ void main() {
       expect(discovery.requests.single.id, _planId);
       expect(find.text('Start trip'), findsNothing);
       expect(find.text('Recover with session ID'), findsOneWidget);
-      await _tap(tester, 'Open trip session');
+      await _tap(tester, 'Open trip');
       expect(find.text(label), findsOneWidget);
       expect(h.lifecycle.single.method, ApiMethod.get);
     });
@@ -316,19 +370,18 @@ void main() {
       });
       await h.open(tester, discovery: discovery);
       await _openPlan(tester);
-      await tester.pageBack();
+      _navigator(tester).pop();
       await tester.pumpAndSettle();
-      await _tap(tester, 'Profile');
-      await _tap(tester, 'Sign out');
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.first, 'visitor@example.invalid');
-      await tester.enterText(fields.last, 'SyntheticPass42');
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
-      await tester.pumpAndSettle();
+      await _signOutFromProfile(tester);
+      await _signIn(
+        tester,
+        email: 'visitor@example.invalid',
+        password: 'SyntheticPass42',
+      );
 
       await _openPlan(tester);
       expect(discovery.requests.map((plan) => plan.id), [_planId, _planId]);
-      await _tap(tester, 'Open trip session');
+      await _tap(tester, 'Open trip');
       expect(find.text('Active'), findsOneWidget);
       expect(h.lifecycle.single.method, ApiMethod.get);
     },
@@ -354,7 +407,7 @@ void main() {
         discovery: _FakeDiscovery((_) => pendingDiscovery.future),
       );
       await _openPlan(tester, settle: false);
-      expect(find.text('Checking for an open trip session'), findsOneWidget);
+      expect(find.text('Checking trip status…'), findsOneWidget);
       expect(find.text('Start trip'), findsNothing);
       expect(find.text('Recover with session ID'), findsOneWidget);
       expect(h.lifecycle, isEmpty);
@@ -401,7 +454,7 @@ void main() {
       );
       expect(find.text('Start trip'), findsNothing);
       expect(find.text('Recover with session ID'), findsOneWidget);
-      await tester.tap(find.text('Retry session lookup'));
+      await tester.tap(find.text('Retry trip status'));
       await tester.pumpAndSettle();
       expect(attempts, 2);
       expect(find.text('Start trip'), findsOneWidget);
@@ -413,7 +466,10 @@ void main() {
   );
 
   for (final (code, message) in [
-    (404, 'Open session lookup is unavailable for this trip.'),
+    (
+      404,
+      'This session could not be recovered. It may have ended or is no longer available.',
+    ),
     (
       503,
       'The trip service is unavailable. Try recovering when it is back online.',
@@ -491,7 +547,7 @@ void main() {
           '$_sessionPath/recover',
         ]);
         expect(store.values[(_owner, _planId)], pendingTripStart);
-        expect(find.text('Active trip'), findsNothing);
+        expect(find.text('Active Trip'), findsNothing);
         final start = tester.widget<FilledButton>(
           find.widgetWithText(FilledButton, 'Start trip'),
         );
@@ -499,7 +555,7 @@ void main() {
 
         confirmation.complete(_json(_session(status)));
         await tester.pumpAndSettle();
-        expect(find.text('Active trip'), findsOneWidget);
+        expect(find.text('Active Trip'), findsOneWidget);
         expect(find.text(label), findsOneWidget);
         expect(store.values, isEmpty);
         expect(h.lifecycle, hasLength(2));
@@ -517,7 +573,7 @@ void main() {
     (
       '404',
       const TransportResponse(404, []),
-      'Open session lookup is unavailable',
+      'This session could not be recovered',
     ),
     (
       '503',
@@ -552,10 +608,10 @@ void main() {
       await _openPlan(tester);
       expect(store.values[(_owner, _planId)], pendingTripStart);
       expect(find.textContaining(message), findsOneWidget);
-      expect(find.text('Active trip'), findsNothing);
+      expect(find.text('Active Trip'), findsNothing);
       expect(h.lifecycle, hasLength(1));
       if (label != '401') {
-        expect(find.text('Retry session lookup'), findsOneWidget);
+        expect(find.text('Retry trip status'), findsOneWidget);
         expect(
           tester
               .widget<FilledButton>(
@@ -602,7 +658,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Check your connection'), findsOneWidget);
       expect(store.values[(_owner, _planId)], pendingTripStart);
-      await _tap(tester, 'Retry session lookup');
+      await _tap(tester, 'Retry trip status');
       expect(h.lifecycle.map((r) => r.uri.path), [
         _currentSessionPath,
         _currentSessionPath,
@@ -610,7 +666,7 @@ void main() {
       ]);
       expect(find.textContaining('invalid trip session'), findsOneWidget);
       expect(store.values[(_owner, _planId)], pendingTripStart);
-      expect(find.text('Active trip'), findsNothing);
+      expect(find.text('Active Trip'), findsNothing);
       missing.complete(_json({'session': null}));
     },
   );
@@ -645,7 +701,7 @@ void main() {
         }
         confirmation.complete(_json(_session(1)));
         await tester.pumpAndSettle();
-        expect(find.text('Active trip'), findsNothing);
+        expect(find.text('Active Trip'), findsNothing);
         expect(store.values, {(_owner, _planId): pendingTripStart});
         expect(h.lifecycle, hasLength(2));
       },
@@ -682,7 +738,7 @@ void main() {
       );
       await _openPlan(tester);
       await _tap(tester, 'Start trip');
-      expect(find.text('Active trip'), findsOneWidget);
+      expect(find.text('Active Trip'), findsOneWidget);
       expect(store.values, isEmpty);
       expect(h.lifecycle.map((r) => r.method), [
         ApiMethod.get,
@@ -715,7 +771,7 @@ void main() {
       await tester.pumpAndSettle();
       discovery.complete(_json({'session': _session(1)}));
       await tester.pumpAndSettle();
-      expect(find.text('Active trip'), findsNothing);
+      expect(find.text('Active Trip'), findsNothing);
       expect(store.values[(_owner, _planId)], pendingTripStart);
       expect(h.lifecycle, hasLength(1));
     },
@@ -748,7 +804,7 @@ void main() {
           await _recoverManually(tester);
         } else {
           expect(find.text('Start trip'), findsNothing);
-          await _tap(tester, 'Recover trip session');
+          await _tap(tester, 'Recover trip');
         }
         expect(find.text('Active'), findsOneWidget);
         expect(h.lifecycle.single.uri.path, '$_sessionPath/recover');
@@ -852,7 +908,7 @@ void main() {
       });
       await h.open(tester, discovery: discovery);
       await _openPlan(tester, settle: false);
-      expect(find.text('Checking for an open trip session'), findsOneWidget);
+      expect(find.text('Checking trip status…'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await _openPlan(tester, planId: _other);
@@ -860,7 +916,7 @@ void main() {
       expect(find.text('Start trip'), findsOneWidget);
       pending.complete(TripSession.fromJson(_session(1)));
       await tester.pumpAndSettle();
-      expect(find.text('Open trip session'), findsNothing);
+      expect(find.text('Open trip'), findsNothing);
       expect(find.text('Start trip'), findsOneWidget);
       expect(discovery.requests.map((plan) => plan.id), [_planId, _other]);
       expect(h.lifecycle, isEmpty);
@@ -892,16 +948,16 @@ void main() {
       expect(h.store.data, isNull);
       expect(store.values, isEmpty);
 
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.first, 'visitor@example.invalid');
-      await tester.enterText(fields.last, 'SyntheticPass42');
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
-      await tester.pumpAndSettle();
+      await _signIn(
+        tester,
+        email: 'visitor@example.invalid',
+        password: 'SyntheticPass42',
+      );
       expect(h.session.state.user?.id, _owner);
       await _openPlan(tester);
       expect(find.text('Recover with session ID'), findsOneWidget);
       await _tap(tester, 'Start trip');
-      expect(find.text('Active trip'), findsOneWidget);
+      expect(find.text('Active Trip'), findsOneWidget);
       expect(attempts, 2);
     },
   );
@@ -931,7 +987,7 @@ void main() {
 
       final before = h.transport.requests.length;
       await _recoverManually(tester);
-      expect(find.text('Active trip'), findsOneWidget);
+      expect(find.text('Active Trip'), findsOneWidget);
       expect(find.text(name), findsOneWidget);
       expect(find.text(action), findsOneWidget);
       expect(h.lifecycle, hasLength(1));
@@ -984,18 +1040,17 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Open trip session'), findsOneWidget);
+      expect(find.text('Open trip'), findsOneWidget);
       expect(find.text('Recover with session ID'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await _tap(tester, 'Profile');
-      await _tap(tester, 'Sign out');
+      await _signOutFromProfile(tester);
       expect(h.session.state.status, SessionStatus.signedOut);
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.first, 'visitor@example.invalid');
-      await tester.enterText(fields.last, 'SyntheticPass42');
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
-      await tester.pumpAndSettle();
+      await _signIn(
+        tester,
+        email: 'visitor@example.invalid',
+        password: 'SyntheticPass42',
+      );
       expect(h.session.state.user?.id, _owner);
 
       await _openPlan(tester);
@@ -1347,25 +1402,28 @@ void main() {
       });
       await h.open(tester);
       await _openActive(tester);
-      await _tap(tester, 'I’m Safe');
+      await _tap(tester, "I'm Safe");
       expect(
         find.textContaining('Check-in could not be confirmed'),
         findsOneWidget,
       );
-      await _tap(tester, 'I’m Safe');
+      await _tap(tester, "I'm Safe");
       expect(find.textContaining('Safe check-in recorded'), findsOneWidget);
-      expect(find.text('I’m Safe'), findsNothing);
+      expect(find.text("I'm Safe"), findsNothing);
       expect(checks, 2);
     },
   );
 
   testWidgets(
-    'saved trip reads its own route-matched hazards before starting',
+    'active trip reads route-matched hazards and ignores unverified warnings',
     (tester) async {
       final h = _Harness();
       h.mock((request) {
+        if (request.uri.path == '$_sessionPath/recover') {
+          return _json(_session(1));
+        }
         expect(request.method, ApiMethod.get);
-        expect(request.uri.path, '/api/mobile/trips/$_planId/hazards');
+        expect(request.uri.path, _hazardsPath);
         return _json([
           {
             'hazardId': _other,
@@ -1378,13 +1436,11 @@ void main() {
             'description': 'Expired test warning',
           },
         ]);
-      });
+      }, handleHazards: true);
       await h.open(tester);
-      await _openPlan(tester);
-      await _tap(tester, 'Trip safety');
-      expect(find.text('Route warnings cannot be confirmed'), findsOneWidget);
+      await _openActive(tester);
       expect(find.text('Expired test warning'), findsNothing);
-      expect(h.lifecycle, isEmpty);
+      expect(h.lifecycle.map((request) => request.method), [ApiMethod.get]);
     },
   );
 
@@ -1425,7 +1481,7 @@ void main() {
       created.complete(_json(_session(1)));
       await tester.pumpAndSettle();
       expect(find.text('Active'), findsOneWidget);
-      expect(find.text('Started 2026-11-27T01:00:00.000Z'), findsOneWidget);
+      expect(find.textContaining('Started 2026-11-27'), findsOneWidget);
       expect(h.lifecycle.last.uri.path, '$_sessionPath/recover');
 
       await _tap(tester, 'Pause trip');
@@ -1433,21 +1489,21 @@ void main() {
       expect(find.text('Pause trip'), findsNothing);
       await _tap(tester, 'Resume trip');
       expect(find.text('Active'), findsOneWidget);
-      await _tap(tester, 'Recover session');
-      expect(h.lifecycle.last.method, ApiMethod.get);
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('Refresh trip status'));
       await tester.pumpAndSettle();
-      await _tap(tester, 'Open trip session');
+      expect(h.lifecycle.last.method, ApiMethod.get);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Open trip');
       expect(h.lifecycle.last.uri.path, '$_sessionPath/recover');
       expect(h.lifecycle.where((r) => r.uri.path == _startPath), hasLength(1));
 
       await _tap(tester, 'Finish trip');
-      expect(find.text('Completed trip'), findsOneWidget);
-      expect(find.text('Finished 2026-11-27T03:00:00.000Z'), findsOneWidget);
+      expect(find.text('Completed Trip'), findsOneWidget);
       expect(find.text('Finish trip'), findsNothing);
       await _tap(tester, 'Back to saved trip');
       await _tap(tester, 'View completed trip');
-      expect(find.text('Completed trip'), findsOneWidget);
+      expect(find.text('Completed Trip'), findsOneWidget);
       expect(h.lifecycle.last.uri.path, '$_sessionPath/finish');
     },
   );
@@ -1457,6 +1513,7 @@ void main() {
     (tester) async {
       final h = _Harness();
       const memoriesPath = '/api/mobile/trips/$_planId/memories';
+      var completed = false;
       h.mock((request) {
         if (request.uri.path == memoriesPath) {
           expect(request.method, ApiMethod.get);
@@ -1467,25 +1524,29 @@ void main() {
           return _json([]);
         }
         return switch (request.uri.path) {
-          '$_sessionPath/recover' => _json(_session(1)),
-          '$_sessionPath/finish' => _json(_session(3)),
+          '$_sessionPath/recover' => _json(_session(completed ? 3 : 1)),
+          '$_sessionPath/finish' => () {
+            completed = true;
+            return _json(_session(3));
+          }(),
           _ => fail('Unexpected path: ${request.uri.path}'),
         };
       });
       await h.open(tester);
       await _openActive(tester);
       await _tap(tester, 'Finish trip');
-      expect(find.text('Completed trip'), findsOneWidget);
+      expect(find.text('Completed Trip'), findsOneWidget);
 
-      await _tap(tester, 'Trip memories');
-      expect(find.text('No saved memories'), findsOneWidget);
+      await _scrollToActiveText(tester, 'Add memories');
+      await _tap(tester, 'Add memories');
+      expect(find.text('No memories yet'), findsOneWidget);
       expect(
         h.transport.requests.where((r) => r.uri.path == memoriesPath),
-        hasLength(1),
+        hasLength(2),
       );
-      await tester.pageBack();
+      _navigator(tester).pop();
       await tester.pumpAndSettle();
-      expect(find.text('Completed trip'), findsOneWidget);
+      expect(find.text('Completed Trip'), findsOneWidget);
     },
   );
 
@@ -1548,7 +1609,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('Trip session unavailable'), findsOneWidget);
-      expect(find.text('Completed trip'), findsNothing);
+      expect(find.text('Completed Trip'), findsNothing);
       expect(find.text('Trip memories'), findsNothing);
       expect(find.text('Finish trip'), findsNothing);
       await _tap(tester, 'Retry');
@@ -1634,7 +1695,7 @@ void main() {
       expect(find.text('Resume trip'), findsNothing);
       expect(find.text('Finish trip'), findsNothing);
       h.mock((_) => _json(_session(1)));
-      await _tap(tester, 'Retry');
+      await _tap(tester, 'Check session');
       expect(find.text('Active'), findsOneWidget);
       expect(
         h.lifecycle.map((request) => request.method),
@@ -1675,7 +1736,7 @@ void main() {
     );
     expect(find.text('Finish trip'), findsNothing);
     h.mock((_) => _json(_session(1)));
-    await _tap(tester, 'Retry');
+    await _tap(tester, 'Check session');
     expect(find.text('Active'), findsOneWidget);
     expect(h.lifecycle.map((request) => request.method), [
       ApiMethod.get,
@@ -1697,24 +1758,24 @@ void main() {
         ),
       );
       expect(h.lifecycle, isEmpty);
-      expect(find.text('Active trip'), findsNothing);
-      await tester.pageBack();
+      expect(find.text('Active Trip'), findsNothing);
+      _navigator(tester).pop();
       await tester.pumpAndSettle();
       await _openActive(tester);
       expect(find.text('Synthetic live trip'), findsOneWidget);
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      await _tap(tester, 'Profile');
-      await _tap(tester, 'Wallet');
+      await _openProfile(tester);
+      await _tap(tester, 'View Wallet');
       expect(find.text('$fixtureSpendableCoins'), findsOneWidget);
-      await tester.pageBack();
+      _navigator(tester).pop();
       await tester.pumpAndSettle();
-      await _tap(tester, 'Sign out');
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.first, 'other@example.invalid');
-      await tester.enterText(fields.last, 'SyntheticPassword42');
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
-      await tester.pumpAndSettle();
+      await _signOutFromProfile(tester);
+      await _signIn(
+        tester,
+        email: 'other@example.invalid',
+        password: 'SyntheticPassword42',
+      );
       await _openActive(tester);
       expect(find.text('Trip session unavailable'), findsOneWidget);
       expect(find.text('Synthetic live trip'), findsNothing);

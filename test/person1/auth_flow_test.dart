@@ -11,6 +11,7 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
 import 'package:wayhunter_mobile/features/auth/data/identity_api.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/auth_flow.dart';
+import 'package:wayhunter_mobile/features/auth/presentation/auth_visuals.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/views/sign_in_screen.dart';
 
 const email = 'person1@example.invalid';
@@ -116,7 +117,14 @@ void main() {
     await tap(tester, submit);
     await tester.tap(submit);
     await tester.pump();
-    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(
+      tester
+          .widget<AuthAnimatedPrimaryButton>(
+            find.byType(AuthAnimatedPrimaryButton),
+          )
+          .onPressed,
+      isNull,
+    );
     expect(transport.requests, hasLength(1));
     expect(session.accessToken, isNull);
     final request = transport.requests.single;
@@ -228,10 +236,12 @@ void main() {
       await tap(tester, resend);
       await tester.pumpAndSettle();
       expect(find.textContaining('Too many requests'), findsOneWidget);
-      expect(find.text('Resend code in 12 seconds'), findsOneWidget);
+      expect(find.text('Resend code in'), findsOneWidget);
+      expect(find.text('12 seconds'), findsOneWidget);
       expect(resend, findsNothing);
       await tester.pump(const Duration(seconds: 11));
-      expect(find.text('Resend code in 1 second'), findsOneWidget);
+      expect(find.text('Resend code in'), findsOneWidget);
+      expect(find.text('1 second'), findsOneWidget);
       expect(resend, findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(
@@ -240,12 +250,14 @@ void main() {
       );
       await tap(tester, resend);
       await tester.pumpAndSettle();
-      expect(find.text('Resend code in 60 seconds'), findsOneWidget);
+      expect(find.text('Resend code in'), findsOneWidget);
+      expect(find.text('60 seconds'), findsOneWidget);
       await tester.pump(const Duration(seconds: 60));
       await tap(tester, resend);
       await tester.pumpAndSettle();
       expect(find.text('A new OTP has been requested'), findsOneWidget);
-      expect(find.text('Resend code in 60 seconds'), findsOneWidget);
+      expect(find.text('Resend code in'), findsOneWidget);
+      expect(find.text('60 seconds'), findsOneWidget);
 
       await tester.enterText(code, '123456');
       await tap(tester, verify);
@@ -270,7 +282,7 @@ void main() {
         _ => throw StateError('Unexpected route'),
       };
       await open(tester);
-      await tap(tester, find.text('Forgot Password'));
+      await tap(tester, find.text('Forgot Password?'));
       await tester.pumpAndSettle();
       await enter(tester, [email]);
       await tap(tester, find.text('Send reset instructions'));

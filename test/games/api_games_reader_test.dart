@@ -60,11 +60,12 @@ void main() {
     'authenticated GETs map discovery, details and player history',
     () async {
       transport.body = [gameJson];
-      final game = (await reader.readGames()).single;
+      final game = (await reader.readGames(district: ' Mannar ')).single;
       expect(game, (
         id: gameId,
         title: 'Server trail',
         description: null,
+        district: null,
         durationMinutes: 30,
         publishedAt: DateTime.utc(2026, 11, 23, 8),
         expiresAt: DateTime.utc(2026, 12, 23, 8),
@@ -80,11 +81,13 @@ void main() {
         startedAt: DateTime.utc(2026, 11, 23, 8),
         deadline: null,
         status: GameAttemptStatus.waitingForVerification,
+        isVerifiedWinner: false,
+        rewardCoins: null,
         currentStepNumber: 1,
         totalSteps: 3,
       ));
       expect(transport.requests.map((r) => r.uri.toString()), [
-        'https://wayhunter.test/api/mobile/games',
+        'https://wayhunter.test/api/mobile/games?district=Mannar',
         'https://wayhunter.test/api/mobile/games/$gameId',
         'https://wayhunter.test/api/mobile/games/me/attempts',
       ]);
@@ -98,7 +101,7 @@ void main() {
 
   test('empty arrays and a missing detail are different results', () async {
     transport.body = [];
-    expect(await reader.readGames(), isEmpty);
+    expect(await reader.readGames(district: '  '), isEmpty);
     expect(await reader.readMyAttempts(), isEmpty);
     transport.status = 404;
     expect(await reader.readGame(gameId), isNull);
@@ -117,7 +120,7 @@ void main() {
       transport.body = payload;
       await expectLater(
         reader.readGames(),
-        throwsA(_error(ApiError.invalidResponse)),
+        throwsA(isA<GamesPayloadFormatException>()),
       );
     }
     transport.body = {...gameJson, 'gameId': attemptId, 'stageCount': 1};
@@ -130,7 +133,7 @@ void main() {
     ];
     await expectLater(
       reader.readMyAttempts(),
-      throwsA(_error(ApiError.invalidResponse)),
+      throwsA(isA<GamesPayloadFormatException>()),
     );
     transport.raw = [123];
     await expectLater(

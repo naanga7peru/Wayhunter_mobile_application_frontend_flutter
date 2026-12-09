@@ -9,13 +9,15 @@ import 'package:wayhunter_mobile/shared/domain/models/coordinates.dart';
 bool get isMapboxDebugAndroid =>
     kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-bool configureMapboxRouteRenderer() {
-  if (!isMapboxDebugAndroid) return false;
+bool configureMapboxAccessToken() {
   const token = String.fromEnvironment('WAYHUNTER_MAPBOX_PUBLIC_TOKEN');
   if (!token.startsWith('pk.') || token.length <= 3) return false;
   MapboxOptions.setAccessToken(token);
   return true;
 }
+
+bool configureMapboxRouteRenderer() =>
+    isMapboxDebugAndroid && configureMapboxAccessToken();
 
 typedef PrototypeMapBuilder =
     Widget Function(

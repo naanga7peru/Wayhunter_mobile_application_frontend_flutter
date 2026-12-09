@@ -82,10 +82,22 @@ class TripSessionsApi {
 
   /// Clears a stale receipt after an explicit absence without dropping a
   /// session confirmed by a concurrent recovery.
-  void clearKnownAfterDiscovery(TripPlanRef plan, TripSession? previous) {
+  Future<void> clearKnownAfterDiscovery(
+    TripPlanRef plan,
+    TripSession? previous,
+  ) async {
     if (previous != null && identical(known(plan), previous)) {
       _known.remove(plan.id.toLowerCase());
     }
+    final key = _recoveryKey(plan);
+    await _withRecoveryLock(key, () async {
+      final marker = await _readPending(key);
+      if (marker == pendingTripStart) {
+        // The owner-only current-session endpoint confirmed that the server
+        // has no open session. It is safe to let the traveler start again.
+        await _clearPending(key, pendingTripStart);
+      }
+    });
   }
 
   bool hasPendingStart(TripPlanRef plan) =>

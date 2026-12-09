@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/network/session_api.dart';
@@ -60,6 +62,124 @@ class TripMemoriesApi {
 
   Future<void> delete(String tripId, String memoryId) async {
     await _request(ApiMethod.delete, tripId, [memoryId]);
+  }
+
+  Future<void> uploadDirect(
+    String tripId, {
+    required String memoryId,
+    required String operationId,
+    required String contentType,
+    required List<int> bytes,
+  }) async {
+    _requireAccount();
+    if (!isTripPlanId(tripId) ||
+        !isMemoryGuid(memoryId) ||
+        !isMemoryGuid(operationId) ||
+        bytes.isEmpty ||
+        !const {'image/jpeg', 'image/png', 'video/mp4'}.contains(contentType)) {
+      throw const ApiException(ApiError.rejected);
+    }
+    final result = await _session.request(
+      ApiMethod.post,
+      [
+        'api',
+        'mobile',
+        'trips',
+        tripId,
+        'memories',
+        memoryId,
+        'media',
+        'direct',
+      ],
+      query: {'operationId': operationId},
+      rawBody: bytes,
+      rawContentType: contentType,
+      timeout: const Duration(minutes: 3),
+    );
+    _requireAccount();
+    if (result is! Map<String, Object?> ||
+        result['contentType'] != contentType ||
+        result['contentLength'] != bytes.length) {
+      throw const ApiException(ApiError.invalidResponse);
+    }
+  }
+
+  Future<Uint8List> downloadMedia(String tripId, TripMemory memory) async {
+    _requireAccount();
+
+    if (!isTripPlanId(tripId) ||
+        !isMemoryGuid(memory.id) ||
+        memory.tripPlanId.toLowerCase() != tripId.toLowerCase()) {
+      throw const ApiException(ApiError.notFound);
+    }
+
+    final media = memory.media;
+
+    if (media == null) {
+      throw const ApiException(ApiError.notFound);
+    }
+
+    final maximum = switch (media.contentType) {
+      'image/jpeg' || 'image/png' => 5 * 1024 * 1024,
+      'video/mp4' => 16 * 1024 * 1024,
+      _ => 0,
+    };
+
+    if (maximum == 0 ||
+        media.contentLength <= 0 ||
+        media.contentLength > maximum) {
+      throw const ApiException(ApiError.invalidResponse);
+    }
+
+    final result = await _session.request(
+      ApiMethod.get,
+      ['api', 'mobile', 'trips', tripId, 'memories', memory.id, 'media'],
+      binaryResponseType: media.contentType,
+      maximumResponseBytes: maximum,
+      expectedSuccessStatus: 200,
+      timeout: const Duration(seconds: 90),
+    );
+
+    _requireAccount();
+
+    if (result is! Uint8List ||
+        result.length != media.contentLength ||
+        !_matchesMediaSignature(media.contentType, result)) {
+      throw const ApiException(ApiError.invalidResponse);
+    }
+
+    return result;
+  }
+
+  static bool _matchesMediaSignature(String type, Uint8List bytes) {
+    bool matches(List<int> signature, [int offset = 0]) {
+      if (bytes.length < offset + signature.length) {
+        return false;
+      }
+
+      for (var i = 0; i < signature.length; i++) {
+        if (bytes[offset + i] != signature[i]) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    return switch (type) {
+      'image/jpeg' =>
+        bytes.length >= 5 &&
+            matches(const [255, 216, 255]) &&
+            matches(const [255, 217], bytes.length - 2),
+
+      'image/png' =>
+        bytes.length >= 45 && matches(const [137, 80, 78, 71, 13, 10, 26, 10]),
+
+      'video/mp4' =>
+        bytes.length >= 24 && matches(const [102, 116, 121, 112], 4),
+
+      _ => false,
+    };
   }
 
   Future<Object?> _request(

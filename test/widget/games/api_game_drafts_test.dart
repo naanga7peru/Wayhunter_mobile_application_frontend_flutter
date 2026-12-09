@@ -23,6 +23,7 @@ const _key = 'synthetic-game-create';
 const _stamp = '2026-11-26T08:00:00Z';
 final _draft = GameDraftInput(
   title: '  Sample trail ',
+  district: 'Jaffna',
   durationMinutes: 30,
   stages: const [
     GameDraftStage(1, photoMediaId: 'synthetic-media-reference'),
@@ -54,6 +55,21 @@ Matcher _error(ApiError kind) =>
     isA<ApiException>().having((error) => error.kind, 'kind', kind);
 
 void main() {
+  test('Location serializes valid pairs and rejects invalid pairs', () {
+    GameDraftInput input(double? lat, double? lon) => GameDraftInput(
+      title: 'Test',
+      district: 'Jaffna',
+      durationMinutes: 30,
+      stages: const [GameDraftStage(1, textHint: 'hint')],
+      latitude: lat,
+      longitude: lon,
+    );
+    expect(input(9.5, 80.1).toJson()['latitude'], 9.5);
+    expect(input(9.5, 80.1).toJson()['longitude'], 80.1);
+    expect(input(9, null).isValid, isFalse);
+    expect(input(double.nan, 80).isValid, isFalse);
+    expect(input(91, 80).isValid, isFalse);
+  });
   late SessionController session;
 
   setUp(() async {
@@ -75,6 +91,25 @@ void main() {
     ),
     session,
   );
+
+  test('Read restores server coordinates and district', () async {
+    final adapter = ApiGameDrafts(
+      api(
+        FakeTransport(
+          (_) async => _response(200, {
+            ..._server,
+            'district': 'Jaffna',
+            'latitude': 9.5,
+            'longitude': 80.1,
+          }),
+        ),
+      ),
+    );
+    final result = await adapter.read(_id);
+    expect(result.latitude, 9.5);
+    expect(result.longitude, 80.1);
+    expect(result.district, 'Jaffna');
+  });
 
   test(
     'Default-off mutations block every write while the draft GET stays available',
@@ -178,6 +213,7 @@ void main() {
       expect(requests[2].headers['If-Match'], '"$_revision"');
       final payload = {
         'title': 'Sample trail',
+        'district': 'Jaffna',
         'durationMinutes': 30,
         'stages': [
           {'stepNumber': 1, 'photoMediaId': 'synthetic-media-reference'},
@@ -215,6 +251,7 @@ void main() {
       ]) {
         final input = GameDraftInput(
           title: 'Draft',
+          district: 'Jaffna',
           durationMinutes: 15,
           stages: stages,
         );

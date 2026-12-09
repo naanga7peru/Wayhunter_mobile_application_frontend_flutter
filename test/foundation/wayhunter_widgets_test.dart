@@ -9,9 +9,9 @@ import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
 
 Widget host(Widget child) => MaterialApp(
-      theme: WayhunterTheme.light,
-      home: WayhunterPageScaffold(body: child),
-    );
+  theme: WayhunterTheme.light,
+  home: WayhunterPageScaffold(body: child),
+);
 
 void main() {
   test('shared strings resolve Tamil and Sinhala and fall back to English', () {
@@ -19,8 +19,9 @@ void main() {
     final tamil = WayhunterStrings.forLocale(const Locale('ta'));
     final sinhala = WayhunterStrings.forLocale(const Locale('si'));
     expect(
-        WayhunterStrings.supportedLocales.map((locale) => locale.languageCode),
-        ['en', 'ta', 'si']);
+      WayhunterStrings.supportedLocales.map((locale) => locale.languageCode),
+      ['en', 'ta', 'si'],
+    );
     expect(WayhunterStrings.forLocale(const Locale('ta', 'LK')), same(tamil));
     expect(WayhunterStrings.forLocale(const Locale('si', 'LK')), same(sinhala));
     expect(tamil.retry, matches(RegExp(r'[\u0B80-\u0BFF]')));
@@ -28,36 +29,43 @@ void main() {
     expect(WayhunterStrings.forLocale(const Locale('fr')), same(english));
   });
 
-  testWidgets('error view invokes the caller retry once per tap',
-      (tester) async {
+  testWidgets('error view invokes the caller retry once per tap', (
+    tester,
+  ) async {
     var retries = 0;
-    await tester.pumpWidget(host(WayhunterErrorView(
-      title: 'Could not load',
-      onRetry: () => retries++,
-    )));
+    await tester.pumpWidget(
+      host(
+        WayhunterErrorView(title: 'Could not load', onRetry: () => retries++),
+      ),
+    );
     expect(find.text('Could not load'), findsOneWidget);
     await tester.tap(find.text('Retry'));
     expect(retries, 1);
   });
 
-  testWidgets('confirmation returns cancel, explicit confirm and dismiss',
-      (tester) async {
+  testWidgets('confirmation returns cancel, explicit confirm and dismiss', (
+    tester,
+  ) async {
     bool? result;
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => Center(
-        child: WayhunterButton.primary(
-          label: 'Open dialog',
-          onPressed: () async {
-            result = await showWayhunterConfirmation(
-              context,
-              title: 'Clear draft?',
-              message: 'The draft will be removed.',
-              destructive: true,
-            );
-          },
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => Center(
+            child: WayhunterButton.primary(
+              label: 'Open dialog',
+              onPressed: () async {
+                result = await showWayhunterConfirmation(
+                  context,
+                  title: 'Clear draft?',
+                  message: 'The draft will be removed.',
+                  destructive: true,
+                );
+              },
+            ),
+          ),
         ),
       ),
-    )));
+    );
     for (final (label, expected) in [('Cancel', false), ('Confirm', true)]) {
       await tester.tap(find.text('Open dialog'));
       await tester.pumpAndSettle();
@@ -75,16 +83,21 @@ void main() {
   testWidgets('text field forwards validation and edits', (tester) async {
     final formKey = GlobalKey<FormState>();
     String? edited;
-    await tester.pumpWidget(host(Center(
-      child: Form(
-        key: formKey,
-        child: WayhunterTextField(
-          label: 'Name',
-          validator: (text) => (text?.isEmpty ?? true) ? 'Enter a name' : null,
-          onChanged: (text) => edited = text,
+    await tester.pumpWidget(
+      host(
+        Center(
+          child: Form(
+            key: formKey,
+            child: WayhunterTextField(
+              label: 'Name',
+              validator: (text) =>
+                  (text?.isEmpty ?? true) ? 'Enter a name' : null,
+              onChanged: (text) => edited = text,
+            ),
+          ),
         ),
       ),
-    )));
+    );
     expect(formKey.currentState!.validate(), isFalse);
     await tester.pumpAndSettle();
     expect(find.text('Enter a name'), findsOneWidget);
@@ -93,27 +106,33 @@ void main() {
     expect(edited, 'Nila');
   });
 
-  testWidgets('empty, loading and unavailable views show distinct states',
-      (tester) async {
-    await tester
-        .pumpWidget(host(const WayhunterEmptyView(title: 'No entries')));
+  testWidgets('empty, loading and unavailable views show distinct states', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(const WayhunterEmptyView(title: 'No entries')),
+    );
     expect(find.text('No entries'), findsOneWidget);
 
-    await tester
-        .pumpWidget(host(const WayhunterLoadingView(label: 'Loading entries')));
+    await tester.pumpWidget(
+      host(const WayhunterLoadingView(label: 'Loading entries')),
+    );
     expect(
-        tester
-            .widget<CircularProgressIndicator>(
-                find.byType(CircularProgressIndicator))
-            .semanticsLabel,
-        'Loading entries');
+      tester
+          .widget<CircularProgressIndicator>(
+            find.byType(CircularProgressIndicator),
+          )
+          .semanticsLabel,
+      'Loading entries',
+    );
 
     await tester.pumpWidget(host(const WayhunterUnavailableView()));
     expect(find.text('This destination is unavailable.'), findsOneWidget);
   });
 
-  testWidgets('large text stays usable on a narrow Android-sized viewport',
-      (tester) async {
+  testWidgets('large text stays usable on a narrow Android-sized viewport', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(320, 560);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -123,22 +142,28 @@ void main() {
 
     await tester.pumpWidget(const WayhunterApp());
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Game'));
+    await tester.ensureVisible(find.byKey(const ValueKey('home-module-game')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Game'));
+    final gameCard = find.byKey(const ValueKey('home-module-game'));
+    expect(gameCard.hitTestable(), findsOneWidget);
+    await tester.tap(gameCard);
     await tester.pumpAndSettle();
     expect(find.text('Game Zone'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.pumpWidget(host(const Padding(
-      padding: EdgeInsets.all(20),
-      child: Center(
-        child: WayhunterStatusIndicator(
-          label: 'Waiting for a review from the team',
-          tone: WayhunterStatusTone.warning,
+    await tester.pumpWidget(
+      host(
+        const Padding(
+          padding: EdgeInsets.all(20),
+          child: Center(
+            child: WayhunterStatusIndicator(
+              label: 'Waiting for a review from the team',
+              tone: WayhunterStatusTone.warning,
+            ),
+          ),
         ),
       ),
-    )));
+    );
     expect(find.text('Waiting for a review from the team'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

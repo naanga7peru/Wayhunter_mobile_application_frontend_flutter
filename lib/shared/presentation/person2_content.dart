@@ -6,13 +6,17 @@ class Person2Content extends StatelessWidget {
     super.key,
     required this.children,
     this.spacing = WayhunterLayout.large,
+    this.safeArea = true,
   });
 
   final List<Widget> children;
   final double spacing;
+  final bool safeArea;
 
   @override
   Widget build(BuildContext context) => SafeArea(
+    top: safeArea,
+    bottom: safeArea,
     child: LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

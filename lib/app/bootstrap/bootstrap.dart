@@ -24,6 +24,8 @@ class AppConfig {
   const AppConfig({
     this.environmentLabel = 'development',
     this.apiBaseUrl,
+    this.allowEmulatorHttp = false,
+    this.enableLocalWalletWrites = false,
     this.enableTripSessionDiscovery = false,
     this.enableLiveAiTripGeneration = false,
     this.enableHomeDashboardReads = false,
@@ -39,6 +41,13 @@ class AppConfig {
       configuredEnvironment: label,
       configuredApiBaseUrl: apiUrl,
       releaseBuild: kReleaseMode,
+      debugBuild: kDebugMode,
+      localWalletWritesRequested: const bool.fromEnvironment(
+        'WAYHUNTER_ENABLE_LOCAL_WALLET_WRITES',
+      ),
+      emulatorHttpRequested: const bool.fromEnvironment(
+        'WAYHUNTER_ALLOW_EMULATOR_HTTP',
+      ),
       tripSessionDiscoveryRequested: const bool.fromEnvironment(
         'WAYHUNTER_ENABLE_TRIP_SESSION_DISCOVERY',
       ),
@@ -55,12 +64,21 @@ class AppConfig {
     required String configuredEnvironment,
     required String configuredApiBaseUrl,
     required bool releaseBuild,
+    bool debugBuild = false,
+    bool emulatorHttpRequested = false,
+    bool localWalletWritesRequested = false,
     bool tripSessionDiscoveryRequested = false,
     bool liveAiTripGenerationRequested = false,
     bool homeDashboardReadsRequested = false,
   }) {
+    final allowEmulatorHttp =
+        debugBuild &&
+        !releaseBuild &&
+        configuredEnvironment == 'development' &&
+        emulatorHttpRequested;
     final baseUrl = ApiClient.validatedBaseUrl(
       Uri.tryParse(configuredApiBaseUrl),
+      allowEmulatorHttp: allowEmulatorHttp,
     );
     final environment = switch (configuredEnvironment) {
       'development' || 'staging' || 'production' => configuredEnvironment,
@@ -73,6 +91,21 @@ class AppConfig {
     return AppConfig(
       environmentLabel: environment,
       apiBaseUrl: baseUrl,
+      allowEmulatorHttp: allowEmulatorHttp && baseUrl?.scheme == 'http',
+      enableLocalWalletWrites:
+          debugBuild &&
+          !releaseBuild &&
+          configuredEnvironment == 'development' &&
+          baseUrl != null &&
+          ((allowEmulatorHttp && baseUrl.scheme == 'http') ||
+              (localWalletWritesRequested &&
+                  baseUrl.scheme == 'https' &&
+                  const {
+                    'localhost',
+                    '127.0.0.1',
+                    '10.0.2.2',
+                    '::1',
+                  }.contains(baseUrl.host))),
       enableTripSessionDiscovery: releaseFeatureEnabled(
         releaseBuild: releaseBuild,
         requested: tripSessionDiscoveryRequested,
@@ -97,6 +130,8 @@ class AppConfig {
 
   final String environmentLabel;
   final Uri? apiBaseUrl;
+  final bool allowEmulatorHttp;
+  final bool enableLocalWalletWrites;
   final bool enableTripSessionDiscovery;
   final bool enableLiveAiTripGeneration;
   final bool enableHomeDashboardReads;
@@ -174,6 +209,7 @@ class _FoundationRootState extends State<_FoundationRoot> {
   late final SessionController _session = SessionController(_credentialStore());
   late final ApiClient _api = ApiClient(
     baseUrl: widget.config.apiBaseUrl,
+    allowEmulatorHttp: widget.config.allowEmulatorHttp,
     transport: PackageHttpTransport(_http),
     tokens: _session,
     captureUnauthorizedHandler: _session.captureUnauthorizedHandler,
@@ -206,6 +242,7 @@ class _FoundationRootState extends State<_FoundationRoot> {
     tripSessionDiscovery: _tripSessionDiscovery,
     aiTripGenerationSource: _aiTripGenerationSource,
     enableHomeDashboardReads: widget.config.enableHomeDashboardReads,
+    enableLocalWalletWrites: widget.config.enableLocalWalletWrites,
     child: WayhunterApp.authenticated(
       environmentLabel: widget.config.environmentLabel,
       apiConfigured: widget.config.apiBaseUrl != null,

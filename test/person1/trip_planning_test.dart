@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -145,8 +146,8 @@ class _Harness {
       ),
     );
     await tester.pumpAndSettle();
-    await tap(tester, find.text('Traveler').first);
-    expect(find.text('Traveller'), findsOneWidget);
+    await tap(tester, find.byKey(const ValueKey('home-module-traveler')));
+    expect(find.text('Create New Trip'), findsOneWidget);
   }
 
   void mock(FutureOr<TransportResponse> Function(TransportRequest) respond) {
@@ -302,18 +303,58 @@ Future<void> _openNewTripStops(
   _PickerServices? picker,
 ]) async {
   await harness.open(tester, picker: picker);
-  await tap(tester, find.text('Create new trip'));
-  for (final (i, value) in [
-    'Synthetic trip',
-    '2026-11-27',
-    '2026-11-28',
-    '8500.50',
-    'Van',
-    '3',
-  ].indexed) {
-    await enter(tester, i, value);
+  await tap(tester, find.text('Create New Trip'));
+  await _setTripDates(tester);
+  await enter(tester, 0, 'Synthetic trip');
+  await enter(tester, 3, '8500.50');
+  await enter(tester, 4, '3');
+  await tap(tester, find.text('Next \u00B7 Build Route'));
+}
+
+Future<void> _setTripDates(
+  WidgetTester tester, {
+  bool useInitialDateRange = false,
+}) async {
+  final startDateField = find.byType(TextFormField, skipOffstage: false).at(1);
+  final formScroll = find.descendant(
+    of: find
+        .ancestor(of: startDateField, matching: find.byType(ListView))
+        .first,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ),
+  );
+  await tester.scrollUntilVisible(startDateField, 120, scrollable: formScroll);
+  await tester.tap(startDateField);
+  await tester.pumpAndSettle();
+  final picker = find.byType(DateRangePickerDialog);
+  if (useInitialDateRange) {
+    await tap(
+      tester,
+      find.descendant(of: picker, matching: find.text('Apply dates')),
+    );
+    return;
   }
-  await tap(tester, find.text('Continue'));
+  final dialog = tester.element(picker);
+  final localizations = MaterialLocalizations.of(dialog);
+  await tap(
+    tester,
+    find.descendant(
+      of: picker,
+      matching: find.byTooltip(localizations.inputDateModeButtonLabel),
+    ),
+  );
+  final fields = find.descendant(of: picker, matching: find.byType(TextField));
+  await tester.enterText(
+    fields.at(0),
+    localizations.formatCompactDate(DateTime(2026, 11, 27)),
+  );
+  await tester.enterText(
+    fields.at(1),
+    localizations.formatCompactDate(DateTime(2026, 11, 28)),
+  );
+  await tap(tester, find.text('Apply dates'));
 }
 
 Future<void> _enterPlaceQuery(WidgetTester tester, String query) async {
@@ -327,38 +368,48 @@ Future<void> _searchForPlace(WidgetTester tester, String query) async {
 }
 
 void main() {
-  testWidgets('Compact Trip Editor keeps Continue and Back usable', (
-    tester,
-  ) async {
+  testWidgets('Compact Trip Editor keeps Next and Back usable', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 640);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    final h = _Harness()..mock((_) => fail('Unexpected trip API request'));
+    final h = _Harness()
+      ..mock((request) {
+        expect(request.method, ApiMethod.get);
+        if (request.uri.path == _base ||
+            request.uri.path == '$_base/suggested') {
+          return _json(200, []);
+        }
+        fail('Unexpected trip API request: ${request.uri.path}');
+      });
     await h.open(tester);
-    await tap(tester, find.text('Create new trip'));
+    expect(tester.takeException(), isNull);
+    await tap(tester, find.text('Create New Trip'));
+    expect(tester.takeException(), isNull);
+    await _setTripDates(tester, useInitialDateRange: true);
     await enter(tester, 0, 'Compact trip');
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await tester.pumpAndSettle();
-    for (final (index, value) in [
-      (1, '2026-11-27'),
-      (2, '2026-11-28'),
-      (3, '8500'),
-      (4, 'Van'),
-      (5, '3'),
-    ]) {
+    for (final (index, value) in [(3, '8500'), (4, '3')]) {
       await enter(tester, index, value);
     }
     expect(tester.testTextInput.isVisible, isTrue);
-    final next = find.text('Continue');
+    final next = find.text('Next \u00B7 Build Route');
+    tester.testTextInput.hide();
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(next);
     expect(next.hitTestable(), findsOneWidget);
     await tap(tester, next);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    expect(find.text('Trip stops'), findsOneWidget);
+    expect(find.text('Build Your Route'), findsOneWidget);
+    expect(
+      h.transport.requests.where((request) => request.method != ApiMethod.get),
+      isEmpty,
+    );
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -384,7 +435,7 @@ void main() {
       return _json(200, []);
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await tap(tester, find.text('Search'));
     expect(
       find.text('Enter a search term up to 200 characters.'),
@@ -438,7 +489,7 @@ void main() {
     });
 
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _searchForPlace(tester, 'Fort');
     expect(find.text('GooglePlaces'), findsOneWidget);
     await tester.tap(find.text('Jaffna Fort'));
@@ -452,7 +503,7 @@ void main() {
     expect(find.text('9.661, 180'), findsOneWidget);
     expect(find.text('Unverified place'), findsOneWidget);
     await tap(tester, find.text('Use this place'));
-    expect(find.text('Trip stops'), findsOneWidget);
+    expect(find.text('Build Your Route'), findsOneWidget);
     expect(find.text('Fort entrance'), findsOneWidget);
     expect(find.text('Pick on map'), findsOneWidget);
     await tap(tester, find.text('Add stop'));
@@ -494,7 +545,7 @@ void main() {
               widget.axisDirection == AxisDirection.down,
         ),
       );
-      await tap(tester, find.text('Search places'));
+      await tap(tester, find.text('Search a place'));
       await _searchForPlace(tester, 'Fort');
       await tap(tester, find.text('Jaffna Fort'));
       await tap(tester, find.text('Use this place'));
@@ -523,7 +574,7 @@ void main() {
       });
       await _openNewTripStops(tester, h);
       await enter(tester, 0, 'Manual destination');
-      await tap(tester, find.text('Search places'));
+      await tap(tester, find.text('Search a place'));
       await _searchForPlace(tester, 'Fort');
       expect(find.text('Check your connection and try again.'), findsOneWidget);
       await tap(tester, find.text('Retry'));
@@ -546,7 +597,7 @@ void main() {
       return const TransportResponse(401, []);
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _searchForPlace(tester, 'Fort');
     expect(find.text('Session expired'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
@@ -564,7 +615,7 @@ void main() {
           : const TransportResponse(401, []);
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _searchForPlace(tester, 'Fort');
     await tap(tester, find.text('Jaffna Fort'));
     expect(find.text('Your session ended. Sign in again.'), findsOneWidget);
@@ -585,7 +636,7 @@ void main() {
           : _json(200, []);
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _enterPlaceQuery(tester, 'Fort');
     await tester.tap(find.text('Search'));
     await tester.pump();
@@ -609,7 +660,7 @@ void main() {
           : pending.future;
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _searchForPlace(tester, 'Fort');
     await tester.tap(find.text('Jaffna Fort'));
     await tester.pump();
@@ -634,7 +685,7 @@ void main() {
       return pending.future;
     });
     await _openNewTripStops(tester, h);
-    await tap(tester, find.text('Search places'));
+    await tap(tester, find.text('Search a place'));
     await _enterPlaceQuery(tester, 'Fort');
     await tester.tap(find.text('Search'));
     await tester.pump();
@@ -646,7 +697,7 @@ void main() {
     );
     pending.complete(_json(200, [_place]));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
     expect(find.text('Search places'), findsNothing);
     expect(find.text('Jaffna Fort'), findsNothing);
     expect(
@@ -1069,7 +1120,7 @@ void main() {
       await tap(tester, find.byTooltip('Move Map stop up'));
       await tap(tester, find.text('Back to trip information'));
       expect(find.text('Synthetic trip'), findsOneWidget);
-      await tap(tester, find.text('Continue'));
+      await tap(tester, find.text('Next \u00B7 Build Route'));
       await tap(tester, find.widgetWithText(FilledButton, 'Review trip'));
       expect(find.text('1. Map stop'), findsOneWidget);
       expect(find.text('2. Manual stop'), findsOneWidget);
@@ -1291,7 +1342,7 @@ void main() {
           'startDate': '2026-11-27',
           'endDate': '2026-11-28',
           'budgetLkr': 8500.50,
-          'vehicleType': 'Van',
+          'vehicleType': 'Not specified',
           'headcount': 3,
           'initialStops': [
             {'name': 'Second'},
@@ -1308,21 +1359,15 @@ void main() {
       return _json(200, saved!);
     });
     await h.open(tester);
-    await tap(tester, find.text('Create new trip'));
-    await tap(tester, find.text('Continue'));
-    expect(find.text('Enter a valid start date.'), findsOneWidget);
+    await tap(tester, find.text('Create New Trip'));
+    await tap(tester, find.text('Next \u00B7 Build Route'));
+    expect(find.text('Choose a start date.'), findsOneWidget);
     expect(h.transport.requests.where((r) => r.uri.path == _base), isEmpty);
-    for (final (i, value) in [
-      'Synthetic trip',
-      '2026-11-27',
-      '2026-11-28',
-      '8500.50',
-      'Van',
-      '3',
-    ].indexed) {
-      await enter(tester, i, value);
-    }
-    await tap(tester, find.text('Continue'));
+    await _setTripDates(tester);
+    await enter(tester, 0, 'Synthetic trip');
+    await enter(tester, 3, '8500.50');
+    await enter(tester, 4, '3');
+    await tap(tester, find.text('Next \u00B7 Build Route'));
     for (final name in ['First', 'Discard', 'Second']) {
       await enter(tester, 0, name);
       await tap(tester, find.text('Add stop'));
@@ -1331,7 +1376,7 @@ void main() {
     await tap(tester, find.byTooltip('Move Second up'));
     await tap(tester, find.text('Back to trip information'));
     expect(find.text('Synthetic trip'), findsOneWidget);
-    await tap(tester, find.text('Continue'));
+    await tap(tester, find.text('Next \u00B7 Build Route'));
     expect(find.text('Second'), findsOneWidget);
     await tap(tester, find.widgetWithText(FilledButton, 'Review trip'));
     await tap(tester, find.text('Save trip'));
@@ -1550,7 +1595,7 @@ void main() {
       await tap(tester, find.text('Synthetic trip'));
       await tap(tester, find.text('Edit trip information'));
       await enter(tester, 0, 'Edited trip');
-      await tap(tester, find.text('Continue'));
+      await tap(tester, find.text('Save changes'));
       await tap(tester, find.text('Save trip'));
       expect(find.text('Edited trip'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Stop name'), 120);
@@ -1622,7 +1667,7 @@ void main() {
     pending.complete(_json(200, [_plan()]));
     await tester.pumpAndSettle();
     expect(find.text('Synthetic trip'), findsNothing);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
   });
 
   test(

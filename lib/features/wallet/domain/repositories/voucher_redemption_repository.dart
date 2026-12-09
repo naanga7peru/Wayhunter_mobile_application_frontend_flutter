@@ -11,6 +11,12 @@ abstract interface class VoucherRedemptionRepository {
   /// intent when reconciling. The server checks ownership on every read.
   Future<VoucherRedemptionRequest> readRequest(String requestId);
 
+  Future<VoucherRedemptionRequestPage> listRequests({
+    int page = 1,
+    int pageSize = 20,
+    bool issuedOnly = false,
+  });
+
   Future<VoucherRedemptionRequest> cancel(String requestId, String reason);
 
   Future<IssuedVoucher> readIssuedVoucher(String requestId);

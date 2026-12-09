@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/core/widgets/wayhunter_royal_gold.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 
 class WayhunterPageScaffold extends StatelessWidget {
@@ -7,21 +8,44 @@ class WayhunterPageScaffold extends StatelessWidget {
     required this.body,
     this.appBar,
     this.bottomNavigationBar,
+    this.resizeToAvoidBottomInset,
   });
 
   final Widget body;
   final PreferredSizeWidget? appBar;
   final Widget? bottomNavigationBar;
+  final bool? resizeToAvoidBottomInset;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: appBar,
-        bottomNavigationBar: bottomNavigationBar,
-        body: DecoratedBox(
-          decoration: const BoxDecoration(gradient: WayhunterLayout.gradient),
-          child: SizedBox.expand(child: body),
+  Widget build(BuildContext context) {
+    final originalTheme = Theme.of(context);
+
+    final transparentTheme = originalTheme.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      appBarTheme: originalTheme.appBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+        foregroundColor: ImperialDesign.navy,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: ImperialFullScreenBackground.overlayStyle,
+      ),
+    );
+
+    return ImperialFullScreenBackground(
+      child: Theme(
+        data: transparentTheme,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: appBar,
+          bottomNavigationBar: bottomNavigationBar,
+          resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+          body: body,
         ),
-      );
+      ),
+    );
+  }
 }
 
 class WayhunterHeader extends StatelessWidget {

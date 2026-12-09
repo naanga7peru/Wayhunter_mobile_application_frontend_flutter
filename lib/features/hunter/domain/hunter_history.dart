@@ -1,3 +1,5 @@
+import 'hunter_draft.dart';
+
 enum HuntStatus { draft, pending, held, approved, rejected }
 
 typedef ApprovedHunterPlace = ({
@@ -18,6 +20,9 @@ class HuntSummary {
     this.createdAt,
     this.submittedAt,
     this.reviewReason,
+    this.editableDraft,
+    this.hasVerifiedVideo = false,
+    this.hasVerifiedPhoto = false,
   });
 
   final String name;
@@ -27,6 +32,9 @@ class HuntSummary {
   final DateTime? createdAt;
   final DateTime? submittedAt;
   final String? reviewReason;
+  final HunterDraftInput? editableDraft;
+  final bool hasVerifiedVideo;
+  final bool hasVerifiedPhoto;
 }
 
 abstract interface class HunterHistory {

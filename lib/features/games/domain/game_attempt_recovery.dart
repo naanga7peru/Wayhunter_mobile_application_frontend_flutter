@@ -60,9 +60,20 @@ class GameAttemptRecovery {
         attempt,
       );
     }
-    final deadline = attempt.deadline;
     final gameExpiry = reference.gameExpiresAt;
-    if ((deadline != null && !deadline.isAfter(now)) ||
+    if (attempt.deadline == null) {
+      return GameAttemptRecovery._(
+        GameRecoveryState.recoveryUnavailable,
+        attempt,
+      );
+    }
+    // Older rows may retain the former 60-minute deadline. The backend
+    // migrates that same active attempt when it is resumed.
+    final attemptWindowEnd = attempt.startedAt.add(const Duration(days: 30));
+    final deadline = gameExpiry != null && gameExpiry.isBefore(attemptWindowEnd)
+        ? gameExpiry
+        : attemptWindowEnd;
+    if (!deadline.isAfter(now) ||
         (gameExpiry != null && !gameExpiry.isAfter(now))) {
       return GameAttemptRecovery._(GameRecoveryState.expired, attempt);
     }
@@ -71,9 +82,7 @@ class GameAttemptRecovery {
       return const GameAttemptRecovery._(GameRecoveryState.uncertain);
     }
     return GameAttemptRecovery._(
-      deadline == null
-          ? GameRecoveryState.recoveryUnavailable
-          : GameRecoveryState.progressAvailable,
+      GameRecoveryState.progressAvailable,
       attempt,
     );
   }

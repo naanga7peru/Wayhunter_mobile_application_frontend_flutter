@@ -30,7 +30,7 @@ Uri? safePublicHttpsUrl(String? value) {
   if (uri == null ||
       uri.scheme != 'https' ||
       uri.userInfo.isNotEmpty ||
-      uri.port != 443 ||
+      (uri.port != 0 && uri.port != 443) ||
       uri.authority.contains('@')) {
     return null;
   }

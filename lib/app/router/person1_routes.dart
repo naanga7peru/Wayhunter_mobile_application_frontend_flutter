@@ -8,6 +8,7 @@ import 'package:wayhunter_mobile/features/advertisements/data/home_advertisement
 import 'package:wayhunter_mobile/features/auth/data/identity_api.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/auth_flow.dart';
 import 'package:wayhunter_mobile/features/friends/data/trip_invitations_api.dart';
+import 'package:wayhunter_mobile/features/friends/data/user_follows_api.dart';
 import 'package:wayhunter_mobile/features/friends/domain/trip_invitation.dart';
 import 'package:wayhunter_mobile/features/friends/presentation/friends_screen.dart';
 import 'package:wayhunter_mobile/features/home/data/home_dashboard_api.dart';
@@ -18,7 +19,12 @@ import 'package:wayhunter_mobile/features/memories/presentation/memories_screens
 import 'package:wayhunter_mobile/features/notifications/data/notifications_api.dart';
 import 'package:wayhunter_mobile/features/notifications/presentation/notifications_screen.dart';
 import 'package:wayhunter_mobile/features/profile/data/my_profile_api.dart';
+import 'package:wayhunter_mobile/features/profile/data/my_avatar_api.dart';
+import 'package:wayhunter_mobile/features/profile/data/my_password_api.dart';
 import 'package:wayhunter_mobile/features/profile/presentation/my_profile_screen.dart';
+import 'package:wayhunter_mobile/features/games/data/api_games_reader.dart';
+import 'package:wayhunter_mobile/features/hunter/data/api_hunter_reader.dart';
+import 'package:wayhunter_mobile/features/wallet/data/repositories/api_wallet_reader.dart';
 import 'package:wayhunter_mobile/features/safety/data/trip_hazards_api.dart';
 import 'package:wayhunter_mobile/features/safety/presentation/safety_screens.dart';
 import 'package:wayhunter_mobile/features/settings/presentation/settings_screen.dart';
@@ -174,21 +180,43 @@ Map<String, RouteRegistration<Object?>> person1Routes(
     AppRoutes.profile: RouteRegistration<Null>((context, _) {
       final services = _foundation(context);
       return MyProfileScreen(
+        avatarApi: services == null
+            ? null
+            : MyAvatarApi(services.api, services.session),
         api: services == null
             ? null
             : MyProfileApi(services.api, services.session),
+        walletReader: services == null
+            ? null
+            : ApiWalletReader(SessionApi(services.api, services.session)),
+        gamesReader: services == null
+            ? null
+            : ApiGamesReader(SessionApi(services.api, services.session)),
+        tripsApi: services == null
+            ? null
+            : TripPlansApi(services.api, services.session),
+        hunterHistory: services == null
+            ? null
+            : ApiHunterReader(SessionApi(services.api, services.session)),
       );
     }),
     friendsRoute: RouteRegistration<Null>(
       (context, _) => _withFoundation(
         context,
-        (services) => FriendsScreen(api: friends(services)),
+        (services) => FriendsScreen(
+          api: friends(services),
+          socialApi: UserFollowsApi(services.api, services.session),
+        ),
       ),
     ),
     tripFriendsRoute: RouteRegistration<TripPlanRef>(
       (context, trip) => _withFoundation(
         context,
-        (services) => FriendsScreen(api: friends(services), trip: trip),
+        (services) => FriendsScreen(
+          api: friends(services),
+          trip: trip,
+          socialApi: UserFollowsApi(services.api, services.session),
+        ),
       ),
       validate: (trip) => isInvitationGuid(trip.id),
     ),
@@ -198,6 +226,7 @@ Map<String, RouteRegistration<Object?>> person1Routes(
         (services) => SettingsScreen(
           permissions: services.permissions,
           notifications: NotificationsApi(services.api, services.session),
+          password: MyPasswordApi(services.api, services.session),
         ),
       ),
     ),
@@ -207,6 +236,7 @@ Map<String, RouteRegistration<Object?>> person1Routes(
         (services) => NotificationsScreen(
           api: NotificationsApi(services.api, services.session),
           plans: TripPlansApi(services.api, services.session),
+          invitations: friends(services),
         ),
       ),
     ),
@@ -266,6 +296,7 @@ Map<String, RouteRegistration<Object?>> person1Routes(
           reference: args,
           plans: TripPlansApi(services.api, services.session),
           sessions: lifecycle(services),
+          hazards: TripHazardsApi(services.api, services.session),
         ),
       ),
       validate: (trip) =>
@@ -301,6 +332,7 @@ Map<String, RouteRegistration<Object?>> person1Routes(
           key: key,
           plan: plan,
           recovery: TripMemoryCreateRecovery(api, services.memoryRecovery),
+          plans: TripPlansApi(services.api, services.session),
         ),
       ),
       validate: (plan) => isTripPlanId(plan.id),

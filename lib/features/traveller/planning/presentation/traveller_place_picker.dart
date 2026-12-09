@@ -60,14 +60,19 @@ class _TravellerPlacePickerState extends State<TravellerPlacePicker> {
     builder: (_, _) => _canUse ? child : const _PlaceSessionExpired(),
   );
 
-  Future<void> _openDetails(String id) async {
+  Future<void> _openDetails(TravellerPlace place) async {
     if (!_canUse || ModalRoute.of(context)?.isCurrent != true) return;
     final stop = await Navigator.of(context).push<TripStopDraft>(
       MaterialPageRoute(
         builder: (_) => WayhunterPageScaffold(
           appBar: AppBar(),
           body: _sessionView(
-            _PlaceDetails(api: _api, id: id, canUse: () => _canUse),
+            _PlaceDetails(
+              api: _api,
+              id: place.id,
+              canUse: () => _canUse,
+              temporaryPlace: place.id.startsWith('mbt_') ? place : null,
+            ),
           ),
         ),
       ),
@@ -97,7 +102,7 @@ class _PlaceSearch extends StatefulWidget {
   const _PlaceSearch({required this.api, required this.openDetails});
 
   final TravellerPlacesApi api;
-  final ValueChanged<String> openDetails;
+  final ValueChanged<TravellerPlace> openDetails;
 
   @override
   State<_PlaceSearch> createState() => _PlaceSearchState();
@@ -172,7 +177,7 @@ class _PlaceSearchState extends State<_PlaceSearch> {
                 title: Text(place.name),
                 subtitle: Text(place.provider),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => widget.openDetails(place.id),
+                onTap: () => widget.openDetails(place),
               ),
         ],
       );
@@ -186,19 +191,23 @@ class _PlaceDetails extends StatefulWidget {
     required this.id,
     required this.canUse,
     this.canSelectStop = true,
+    this.temporaryPlace,
   });
 
   final TravellerPlacesApi api;
   final String id;
   final bool Function() canUse;
   final bool canSelectStop;
+  final TravellerPlace? temporaryPlace;
 
   @override
   State<_PlaceDetails> createState() => _PlaceDetailsState();
 }
 
 class _PlaceDetailsState extends State<_PlaceDetails> {
-  late Future<TravellerPlace> _details = widget.api.details(widget.id);
+  late Future<TravellerPlace> _details = widget.temporaryPlace == null
+      ? widget.api.details(widget.id)
+      : Future.value(widget.temporaryPlace);
 
   @override
   Widget build(BuildContext context) => FutureBuilder<TravellerPlace>(

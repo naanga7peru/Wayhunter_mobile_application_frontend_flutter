@@ -159,7 +159,7 @@ class _TripRouteReviewState extends State<TripRouteReview> {
       else
         const WayhunterUnavailableView(
           title: 'Route estimate needs saved map locations',
-          message: 'Save 2 to 27 stops with a map location on each.',
+          message: 'Add 2 to 25 ordered stops with a map location on each.',
         ),
       for (final (index, stop) in _orderedStops.indexed)
         Text('${index + 1}. ${stop.name}'),

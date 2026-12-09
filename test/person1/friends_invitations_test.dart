@@ -183,7 +183,7 @@ void main() {
     final h = _Harness()..mock((_) => _json([]));
     await h.open(tester);
     await _tap(tester, 'Traveler');
-    await _tap(tester, 'Create new trip');
+    await _tap(tester, 'Create New Trip');
     await tester.enterText(
       find.byType(TextFormField).first,
       'Unsaved test draft',

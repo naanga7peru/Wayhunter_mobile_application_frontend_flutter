@@ -2,6 +2,7 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/network/api_dto.dart';
 import 'package:wayhunter_mobile/core/network/session_api.dart';
 import 'package:wayhunter_mobile/features/hunter/domain/hunter_history.dart';
+import 'package:wayhunter_mobile/features/hunter/domain/hunter_draft.dart';
 import 'package:wayhunter_mobile/shared/domain/models/coordinates.dart';
 
 class ApiHunterReader implements HunterHistory {
@@ -75,6 +76,8 @@ class ApiHunterReader implements HunterHistory {
     } when name.trim().isNotEmpty && district.trim().isNotEmpty) {
       return HuntSummary(
         id: id,
+        hasVerifiedVideo: value['hasVerifiedVideo'] == true,
+        hasVerifiedPhoto: value['hasVerifiedPhoto'] == true,
         name: name,
         district: district,
         status: switch (status) {
@@ -87,8 +90,41 @@ class ApiHunterReader implements HunterHistory {
         },
         createdAt: decodeApiUtc(createdAt),
         submittedAt: submittedAt == null ? null : decodeApiUtc(submittedAt),
+        reviewReason: status == 4 && value['reviewReason'] is String
+            ? value['reviewReason'] as String
+            : null,
+        editableDraft: _editableDraft(value, name, district, status),
       );
     }
     throw _invalid;
+  }
+
+  static HunterDraftInput? _editableDraft(
+    Object? response,
+    String name,
+    String district,
+    int status,
+  ) {
+    if (status != 0 || response is! Map<Object?, Object?>) return null;
+    final latitude = response['latitude'];
+    final longitude = response['longitude'];
+    if (latitude is! num || longitude is! num) return null;
+    final lat = latitude.toDouble();
+    final lon = longitude.toDouble();
+    if (!validCoordinates(lat, lon)) return null;
+    final accuracy = response['gpsAccuracyMeters'];
+    final capturedAt = response['locationCapturedAtUtc'];
+    final description = response['description'];
+    return HunterDraftInput(
+      placeName: name,
+      claimedDistrict: district,
+      description: description is String ? description : null,
+      latitude: lat,
+      longitude: lon,
+      gpsAccuracyMeters: accuracy is num ? accuracy.toDouble() : null,
+      locationCapturedAtUtc: capturedAt is String
+          ? decodeApiUtc(capturedAt)
+          : null,
+    );
   }
 }

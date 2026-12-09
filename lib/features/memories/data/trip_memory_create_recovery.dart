@@ -7,7 +7,11 @@ import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/features/memories/data/trip_memories_api.dart';
 import 'package:wayhunter_mobile/features/memories/domain/trip_memory.dart';
 
-typedef PendingMemoryCreate = ({String operationId, String caption});
+typedef PendingMemoryCreate = ({
+  String operationId,
+  String caption,
+  String? tripStopId,
+});
 
 class MemoryRecoveryStorageException implements Exception {
   const MemoryRecoveryStorageException();
@@ -32,18 +36,26 @@ class SecureMemoryCreateRecoveryStore implements MemoryCreateRecoveryStore {
       'wayhunter.memory-create.v1.$_namespace.$owner.$trip';
 
   @override
-  Future<PendingMemoryCreate?> read(String owner, String trip) =>
-      _access(() async {
-        final value = await _storage.read(key: _key(owner, trip));
-        if (value == null) return null;
-        if (jsonDecode(value) case {
-          'operationId': final String id,
-          'caption': final String caption,
-        } when isMemoryGuid(id) && caption.length <= 1000) {
-          return (operationId: id, caption: caption);
+  Future<PendingMemoryCreate?> read(String owner, String trip) => _access(
+    () async {
+      final value = await _storage.read(key: _key(owner, trip));
+      if (value == null) return null;
+      final decoded = jsonDecode(value);
+      if (decoded case {
+        'operationId': final String id,
+        'caption': final String caption,
+      } when isMemoryGuid(id) && caption.length <= 1000) {
+        final stop = decoded['tripStopId'];
+
+        if (stop != null && (stop is! String || !isMemoryGuid(stop))) {
+          throw const MemoryRecoveryStorageException();
         }
-        throw const MemoryRecoveryStorageException();
-      });
+
+        return (operationId: id, caption: caption, tripStopId: stop as String?);
+      }
+      throw const MemoryRecoveryStorageException();
+    },
+  );
 
   @override
   Future<void> write(String owner, String trip, PendingMemoryCreate? pending) =>
@@ -56,6 +68,7 @@ class SecureMemoryCreateRecoveryStore implements MemoryCreateRecoveryStore {
                 value: jsonEncode({
                   'operationId': pending.operationId,
                   'caption': pending.caption,
+                  'tripStopId': pending.tripStopId,
                 }),
               );
       });
@@ -91,6 +104,9 @@ class TripMemoryCreateRecovery {
     String tripId, {
     required String caption,
     required PendingMemoryCreate? retry,
+    String? tripStopId,
+    List<int>? mediaBytes,
+    String? mediaContentType,
   }) async {
     final owner = _requireOwner();
     final trip = tripId.toLowerCase();
@@ -106,17 +122,41 @@ class TripMemoryCreateRecovery {
       // one that a different form already confirmed and cleared.
       if (stored != retry) throw const ApiException(ApiError.conflict);
       final pending =
-          stored ?? (operationId: _newOperationId(), caption: caption);
+          stored ??
+          (
+            operationId: _newOperationId(),
+            caption: caption,
+            tripStopId: tripStopId,
+          );
+
+      if (pending.tripStopId != null && !isMemoryGuid(pending.tripStopId!)) {
+        throw const ApiException(ApiError.rejected);
+      }
       if (stored == null) {
         await store.write(owner, trip, pending);
         _requireOwner();
       }
-      await api.create(
+      final memory = await api.create(
         trip,
         operationId: pending.operationId,
         caption: pending.caption,
+        tripStopId: pending.tripStopId,
       );
       _requireOwner();
+      if (mediaBytes != null) {
+        final contentType = mediaContentType;
+        if (contentType == null || mediaBytes.isEmpty) {
+          throw const ApiException(ApiError.rejected);
+        }
+        await api.uploadDirect(
+          trip,
+          memoryId: memory.id,
+          operationId: pending.operationId,
+          contentType: contentType,
+          bytes: mediaBytes,
+        );
+        _requireOwner();
+      }
       try {
         await store.write(owner, trip, null);
       } on MemoryRecoveryStorageException {

@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -111,7 +112,7 @@ class _Harness {
 }
 
 Finder get _signIn => find.byType(SignInScreen);
-Finder get _shell => find.byType(NavigationBar);
+Finder get _shell => find.byType(WayhunterAnimatedNavigationBar);
 
 NavigatorState _navigator(WidgetTester tester) =>
     tester.state<NavigatorState>(find.byType(Navigator));
@@ -501,7 +502,10 @@ void main() {
 
     await _login(tester, 'second@example.invalid');
     expect(harness.session.state.user?.id, _second);
-    expect(tester.widget<NavigationBar>(_shell).selectedIndex, 0);
+    expect(
+      tester.widget<WayhunterAnimatedNavigationBar>(_shell).selectedIndex,
+      0,
+    );
     expect(find.text('Modules'), findsOneWidget);
     expect(_navigator(tester).canPop(), isFalse);
   });
