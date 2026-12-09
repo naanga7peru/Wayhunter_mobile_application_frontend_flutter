@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:wayhunter_mobile/core/widgets/wayhunter_royal_gold.dart';
 import 'package:wayhunter_mobile/core/l10n/wayhunter_strings.dart';
 import 'package:wayhunter_mobile/core/theme/wayhunter_tokens.dart';
 
@@ -20,9 +21,19 @@ class WayhunterButton extends StatelessWidget {
   final bool _primary;
 
   @override
-  Widget build(BuildContext context) => _primary
-      ? FilledButton(onPressed: onPressed, child: Text(label))
-      : OutlinedButton(onPressed: onPressed, child: Text(label));
+  Widget build(BuildContext context) {
+    if (_primary) {
+      return RoyalGoldButton(label: label, onPressed: onPressed);
+    }
+
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        side: const BorderSide(color: ImperialDesign.sapphire),
+      ),
+      child: Text(label),
+    );
+  }
 }
 
 class WayhunterTextField extends StatelessWidget {
@@ -49,14 +60,14 @@ class WayhunterTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TextFormField(
-        controller: controller,
-        validator: validator,
-        onChanged: onChanged,
-        keyboardType: keyboardType,
-        obscureText: obscureText,
-        enabled: enabled,
-        decoration: InputDecoration(labelText: label, hintText: hint),
-      );
+    controller: controller,
+    validator: validator,
+    onChanged: onChanged,
+    keyboardType: keyboardType,
+    obscureText: obscureText,
+    enabled: enabled,
+    decoration: InputDecoration(labelText: label, hintText: hint),
+  );
 }
 
 Future<bool> showWayhunterConfirmation(
@@ -81,7 +92,8 @@ Future<bool> showWayhunterConfirmation(
             FilledButton(
               style: destructive
                   ? FilledButton.styleFrom(
-                      backgroundColor: WayhunterColors.dangerInk)
+                      backgroundColor: WayhunterColors.dangerInk,
+                    )
                   : null,
               onPressed: () => Navigator.pop(context, true),
               child: Text(confirmLabel ?? strings.confirm),

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:wayhunter_mobile/core/configuration/release_feature_policy.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
@@ -110,5 +113,83 @@ class ApiHunterWriter {
       if (summary.status == expectedStatus) return summary;
     }
     throw _invalid;
+  }
+}
+
+/// Starts the backend-authorized capture session for an owned Hunter draft.
+class ApiHunterCaptureSessionWriter {
+  const ApiHunterCaptureSessionWriter(this._api);
+
+  final SessionApi _api;
+
+  Future<String> start(String submissionId) async {
+    if (!isApiGuid(submissionId)) {
+      throw const ApiException(ApiError.notFound);
+    }
+    final response = await _api.request(ApiMethod.post, [
+      'api',
+      'mobile',
+      'hunter',
+      'submissions',
+      submissionId,
+      'capture-sessions',
+    ], expectedSuccessStatus: 201);
+    if (response
+        case {
+          'captureSessionId': final String captureId,
+          'hunterSubmissionId': final String ownerSubmissionId,
+        }
+        when isApiGuid(captureId) &&
+            ownerSubmissionId.toLowerCase() == submissionId.toLowerCase()) {
+      return captureId;
+    }
+    throw const ApiException(ApiError.invalidResponse);
+  }
+
+  Future<void> uploadEvidence({
+    required String submissionId,
+    required String captureSessionId,
+    required String filePath,
+    required bool video,
+  }) async {
+    if (!isApiGuid(submissionId) || !isApiGuid(captureSessionId)) {
+      throw const ApiException(ApiError.notFound);
+    }
+    final file = File(filePath);
+    final length = await file.length();
+    final maxLength = video ? 80 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (length <= 0 || length > maxLength) {
+      throw const ApiException(ApiError.rejected);
+    }
+    final bytes = await file.readAsBytes();
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final boundary = 'wayhunter-$now';
+    final contentType = video ? 'video/mp4' : 'image/jpeg';
+    final fileName = video ? 'hunter-evidence.mp4' : 'hunter-evidence.jpg';
+    final prefix = utf8.encode(
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="file"; filename="$fileName"\r\n'
+      'Content-Type: $contentType\r\n\r\n',
+    );
+    final suffix = utf8.encode('\r\n--$boundary--\r\n');
+    final body = <int>[...prefix, ...bytes, ...suffix];
+    await _api.request(
+      ApiMethod.post,
+      [
+        'api',
+        'mobile',
+        'hunter',
+        'submissions',
+        submissionId,
+        'capture-sessions',
+        captureSessionId,
+        'evidence',
+        video ? 'Guided360Video' : 'LivePhoto',
+      ],
+      rawBody: body,
+      rawContentType: 'multipart/form-data; boundary=$boundary',
+      expectedSuccessStatus: 201,
+      timeout: const Duration(minutes: 3),
+    );
   }
 }

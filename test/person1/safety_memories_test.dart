@@ -10,7 +10,6 @@ import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/core/services/device_interfaces.dart';
 import 'package:wayhunter_mobile/core/storage/credential_store.dart';
-import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/features/memories/data/trip_memories_api.dart';
 import 'package:wayhunter_mobile/features/memories/data/trip_memory_create_recovery.dart';
 import 'package:wayhunter_mobile/features/memories/domain/trip_memory.dart';
@@ -72,8 +71,42 @@ class _Transport implements HttpTransport {
   @override
   Future<TransportResponse> send(TransportRequest request) {
     requests.add(request);
+    if (request.method == ApiMethod.get) {
+      if (request.uri.path == '/api/mobile/identity/me') {
+        expect(request.headers['Authorization'], startsWith('Bearer '));
+
+        return Future.value(
+          _json({
+            'userId': request.headers['Authorization'] == 'Bearer other-token'
+                ? _other
+                : _owner,
+            'displayName': 'Synthetic traveller',
+            'email': 'traveller@example.invalid',
+            'avatarUrl': null,
+            'bio': null,
+            'phoneNumber': null,
+          }),
+        );
+      }
+
+      if (request.uri.path == '/api/mobile/trip-plans/$_plan') {
+        expect(request.headers['Authorization'], startsWith('Bearer '));
+
+        // This fixture exercises saving without a location.
+        return Future.value(const TransportResponse(503, []));
+      }
+    }
+
     return respond(request);
   }
+}
+
+Iterable<TransportRequest> _memoryRequests(_Transport transport) {
+  return transport.requests.where(
+    (request) =>
+        request.uri.path.startsWith('/api/mobile/trips/$_plan/memories') ||
+        request.method != ApiMethod.get,
+  );
 }
 
 class _MemoryRecoveryStore implements MemoryCreateRecoveryStore {
@@ -198,6 +231,147 @@ class _DeviceProbe
 }
 
 void main() {
+  test('private memory binary download preserves authorization', () async {
+    final h = _Harness();
+    await h.signIn();
+
+    const bytes = <int>[255, 216, 255, 224, 0, 255, 217];
+
+    final dto = _memoryDto()
+      ..['media'] = {
+        'contentType': 'image/jpeg',
+        'contentLength': bytes.length,
+      };
+
+    final memory = TripMemory.fromJson(dto);
+
+    h.transport.respond = (_) async => const TransportResponse(200, bytes);
+
+    final api = TripMemoriesApi(h.client, h.session);
+
+    final result = await api.downloadMedia(_plan, memory);
+
+    expect(result, orderedEquals(bytes));
+
+    final request = h.transport.requests.single;
+
+    expect(request.method, ApiMethod.get);
+
+    expect(
+      request.uri.path,
+      '/api/mobile/trips/$_plan/memories/$_memory/media',
+    );
+
+    expect(request.headers['Authorization'], 'Bearer synthetic-owner');
+
+    expect(request.headers['Accept'], 'image/jpeg');
+  });
+
+  test('private memory binary download rejects wrong media bytes', () async {
+    final h = _Harness();
+    await h.signIn();
+
+    final dto = _memoryDto()
+      ..['media'] = {'contentType': 'image/jpeg', 'contentLength': 7};
+
+    final memory = TripMemory.fromJson(dto);
+
+    h.transport.respond = (_) async =>
+        const TransportResponse(200, [1, 2, 3, 4, 5, 6, 7]);
+
+    final api = TripMemoriesApi(h.client, h.session);
+
+    await expectLater(
+      api.downloadMedia(_plan, memory),
+      throwsA(
+        isA<ApiException>().having(
+          (e) => e.kind,
+          'kind',
+          ApiError.invalidResponse,
+        ),
+      ),
+    );
+  });
+
+  test('private memory binary download rejects switched account', () async {
+    final h = _Harness();
+    await h.signIn();
+
+    const bytes = <int>[255, 216, 255, 224, 0, 255, 217];
+
+    final dto = _memoryDto()
+      ..['media'] = {
+        'contentType': 'image/jpeg',
+        'contentLength': bytes.length,
+      };
+
+    final memory = TripMemory.fromJson(dto);
+
+    final reply = Completer<TransportResponse>();
+    final started = Completer<void>();
+
+    h.transport.respond = (_) {
+      started.complete();
+      return reply.future;
+    };
+
+    final api = TripMemoriesApi(h.client, h.session);
+
+    final result = api.downloadMedia(_plan, memory);
+
+    final assertion = expectLater(
+      result,
+      throwsA(
+        isA<ApiException>().having(
+          (e) => e.kind,
+          'kind',
+          ApiError.unauthorized,
+        ),
+      ),
+    );
+
+    await started.future;
+
+    await h.signIn(_other, 'other-token');
+
+    reply.complete(const TransportResponse(200, bytes));
+
+    await assertion;
+  });
+
+  test('memory retry preserves the original selected trip stop', () async {
+    final h = _Harness();
+    await h.signIn();
+
+    const stopId = '51000000-0000-0000-0000-000000000007';
+    final recovery = h.recovery();
+
+    h.transport.respond = (_) async => const TransportResponse(503, []);
+
+    await expectLater(
+      recovery.save(
+        _plan,
+        caption: 'Synthetic memory',
+        retry: null,
+        tripStopId: stopId,
+      ),
+      throwsA(isA<ApiException>()),
+    );
+
+    final pending = await recovery.restore(_plan);
+
+    expect(pending?.tripStopId, stopId);
+
+    h.transport.respond = (_) async =>
+        _json(_memoryDto()..['tripStopId'] = stopId, 200);
+
+    expect(await recovery.save(_plan, caption: '', retry: pending), isTrue);
+
+    expect(h.transport.requests.last.body, h.transport.requests.first.body);
+
+    expect(await recovery.restore(_plan), isNull);
+  });
+
   testWidgets('Write a memory opens the form and back keeps the list', (
     tester,
   ) async {
@@ -205,18 +379,18 @@ void main() {
     h.transport.respond = (_) async => _json([]);
     await _openTripMemories(tester, h);
 
-    await tester.tap(find.text('Write a memory'));
+    await tester.tap(find.text('Add New Memory'));
     await tester.pumpAndSettle();
     final create = find.byType(TripMemoryCreateScreen);
     expect(create, findsOneWidget);
     final result = ModalRoute.of<bool>(tester.element(create))!.popped;
 
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(create, findsNothing);
     expect(await result, isNull);
-    expect(find.text('No saved memories'), findsOneWidget);
-    expect(h.transport.requests.map((request) => request.method), [
+    expect(find.text('No memories yet'), findsOneWidget);
+    expect(_memoryRequests(h.transport).map((request) => request.method), [
       ApiMethod.get,
     ]);
   });
@@ -241,15 +415,15 @@ void main() {
       }
     };
     await _openTripMemories(tester, h);
-    expect(find.text('No saved memories'), findsOneWidget);
+    expect(find.text('No memories yet'), findsOneWidget);
 
-    await tester.tap(find.text('Write a memory'));
+    await tester.tap(find.text('Add New Memory'));
     await tester.pumpAndSettle();
     final create = find.byType(TripMemoryCreateScreen);
     final result = ModalRoute.of<bool>(tester.element(create))!.popped;
     const caption = 'A quiet stop';
     await tester.enterText(find.byType(TextFormField), caption);
-    final save = find.text('Save private memory');
+    final save = find.text('Post Memory');
     await tester.ensureVisible(save);
     await tester.pumpAndSettle();
     await tester.tap(save);
@@ -258,7 +432,7 @@ void main() {
     expect(create, findsNothing);
     expect(await result, isTrue);
     expect(find.text(caption), findsOneWidget);
-    expect(h.transport.requests.map((request) => request.method), [
+    expect(_memoryRequests(h.transport).map((request) => request.method), [
       ApiMethod.get,
       ApiMethod.post,
       ApiMethod.get,
@@ -289,6 +463,7 @@ void main() {
     await tester.pumpAndSettle();
     final details = find.byType(TripMemoryDetailsScreen);
     expect(details, findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
     final result = ModalRoute.of<bool>(tester.element(details))!.popped;
     await tester.tap(find.text('Delete memory'));
     await tester.pumpAndSettle();
@@ -297,13 +472,34 @@ void main() {
 
     expect(details, findsNothing);
     expect(await result, isTrue);
-    expect(find.text('No saved memories'), findsOneWidget);
-    expect(h.transport.requests.map((request) => request.method), [
+    expect(find.text('No memories yet'), findsOneWidget);
+    expect(_memoryRequests(h.transport).map((request) => request.method), [
       ApiMethod.get,
       ApiMethod.get,
       ApiMethod.delete,
       ApiMethod.get,
     ]);
+  });
+
+  testWidgets('memory details has a working back button', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final h = _Harness();
+    h.transport.respond = (request) async =>
+        request.uri.path.endsWith('/memories')
+        ? _json([_memoryDto()])
+        : _json(_memoryDto());
+    await _openTripMemories(tester, h);
+
+    await tester.tap(find.text('Synthetic memory'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TripMemoryDetailsScreen), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TripMemoryDetailsScreen), findsNothing);
+    expect(find.text('Synthetic memory'), findsOneWidget);
   });
 
   testWidgets('lost save survives restart and retries only on user action', (
@@ -322,14 +518,22 @@ void main() {
       throw const TransportFailure();
     };
     await _openTripMemories(tester, h);
-    await tester.tap(find.text('Write a memory'));
+    await tester.tap(find.text('Add New Memory'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'A quiet stop');
-    final save = find.text('Save private memory');
+    final save = find.text('Post Memory');
     await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(find.text('Memory was not confirmed'), findsOneWidget);
+    final recoveryError = find.text(
+      'Could not reach the trip memory service. Check your connection.',
+    );
+    await tester.scrollUntilVisible(
+      recoveryError,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(recoveryError, findsOneWidget);
     final pending = await storage.read(_owner, _plan);
     expect(pending?.operationId, jsonDecode(committed!.body!)['operationId']);
 
@@ -343,11 +547,23 @@ void main() {
       return _json(memory, 200);
     };
     await _openTripMemories(tester, restarted);
-    await tester.tap(find.text('Write a memory'));
+    await tester.tap(find.text('Add New Memory'));
     await tester.pumpAndSettle();
     final caption = find.byType(TextFormField);
-    expect(find.text('Memory save pending'), findsOneWidget);
-    expect(restarted.transport.requests.single.method, ApiMethod.get);
+    final pendingMessage = find.text(
+      'Save pending. Retry uses the same operation.',
+    );
+
+    await tester.scrollUntilVisible(
+      pendingMessage,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(pendingMessage, findsOneWidget);
+    expect(_memoryRequests(restarted.transport).single.method, ApiMethod.get);
     expect(
       tester.widget<TextFormField>(caption).controller!.text,
       'A quiet stop',
@@ -357,15 +573,18 @@ void main() {
       isTrue,
     );
     final retry = find.text('Retry');
-    await tester.ensureVisible(retry);
+    await tester.scrollUntilVisible(
+      retry,
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(retry);
     await tester.pumpAndSettle();
-    expect(restarted.transport.requests.map((request) => request.method), [
-      ApiMethod.get,
-      ApiMethod.post,
-      ApiMethod.get,
-    ]);
+    expect(
+      _memoryRequests(restarted.transport).map((request) => request.method),
+      [ApiMethod.get, ApiMethod.post, ApiMethod.get],
+    );
     expect(await storage.read(_owner, _plan), isNull);
     expect(find.text('A quiet stop'), findsOneWidget);
   });
@@ -380,7 +599,11 @@ void main() {
       const production = SecureMemoryCreateRecoveryStore(
         'production-backend-a',
       );
-      const pending = (operationId: _operation, caption: 'Private test note');
+      const pending = (
+        operationId: _operation,
+        caption: 'Private test note',
+        tripStopId: null,
+      );
       await staging.write(_owner, _plan, pending);
       expect(await staging.read(_owner, _plan), pending);
       expect(await staging.read(_other, _plan), isNull);
@@ -401,13 +624,13 @@ void main() {
         h.transport.respond = (request) async =>
             request.method == ApiMethod.post ? reply.future : _json([]);
         await _openTripMemories(tester, h);
-        await tester.tap(find.text('Write a memory'));
+        await tester.tap(find.text('Add New Memory'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byType(TextFormField),
           'Owner private note',
         );
-        await tester.tap(find.text('Save private memory'));
+        await tester.tap(find.text('Post Memory'));
         await tester.pumpAndSettle();
         final pending = await h.memoryStore.read(_owner, _plan);
         expect(pending?.caption, 'Owner private note');
@@ -471,6 +694,61 @@ void main() {
       throwsA(conflict),
     );
     expect(h.transport.requests, hasLength(1));
+  });
+
+  test('memory video is uploaded as private video/mp4 media', () async {
+    final h = _Harness();
+    await h.signIn();
+    final videoBytes = <int>[
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112,
+      105,
+      115,
+      111,
+      109,
+      0,
+      0,
+      2,
+      0,
+      105,
+      115,
+      111,
+      109,
+    ];
+    h.transport.respond = (request) async {
+      if (request.uri.path.endsWith('/media/direct')) {
+        return _json({
+          'contentType': 'video/mp4',
+          'contentLength': videoBytes.length,
+        });
+      }
+      return _json(_memoryDto()..['caption'] = 'Trip video', 201);
+    };
+
+    expect(
+      await h.recovery().save(
+        _plan,
+        caption: 'Trip video',
+        retry: null,
+        mediaBytes: videoBytes,
+        mediaContentType: 'video/mp4',
+      ),
+      isTrue,
+    );
+
+    final upload = h.transport.requests.singleWhere(
+      (request) => request.uri.path.endsWith('/media/direct'),
+    );
+    expect(upload.method, ApiMethod.post);
+    expect(upload.headers['Content-Type'], 'video/mp4');
+    expect(upload.rawBody, videoBytes);
+    expect(upload.uri.queryParameters['operationId'], isNotEmpty);
   });
 
   test('storage read and write failures prevent unsafe submission', () async {
@@ -755,7 +1033,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+      await tester.scrollUntilVisible(
+        find.text('Route warnings cannot be confirmed'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Route warnings cannot be confirmed'), findsOneWidget);
@@ -785,13 +1067,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
-    await tester.pumpAndSettle();
-    expect(find.text('Memories unavailable'), findsOneWidget);
+    expect(find.text('Could not load memories'), findsOneWidget);
     expect(
       find.textContaining('private trip memory store is unavailable'),
       findsOneWidget,
     );
-    expect(find.byType(WayhunterUnavailableView), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
   });
 }

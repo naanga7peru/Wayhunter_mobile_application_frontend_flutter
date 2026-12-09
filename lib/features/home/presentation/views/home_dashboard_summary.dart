@@ -83,8 +83,6 @@ class HomeDashboardSummary extends StatelessWidget {
                     if (game.description case final description?
                         when description.trim().isNotEmpty)
                       description,
-                    if (game.durationMinutes case final minutes?)
-                      '$minutes min',
                     if (game.expiresAt case final expiry?)
                       'Expires ${date(expiry.toLocal())}',
                     if (game.id == null) 'Game details unavailable',

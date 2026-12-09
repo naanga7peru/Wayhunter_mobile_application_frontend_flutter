@@ -85,13 +85,18 @@ class ApiGameDrafts {
     ], expectedSuccessStatus: 204);
   }
 
-  Future<GameReviewReceipt> submitForReview(String id) async {
+  Future<GameReviewReceipt> submitForReview(
+    String id, {
+    String? revision,
+  }) async {
     _requireMutations();
-    final response = await _api.request(ApiMethod.post, [
-      ..._base,
-      _id(id),
-      'submit',
-    ], expectedSuccessStatus: 200);
+    if (!_validRevision(revision)) throw const ApiException(ApiError.rejected);
+    final response = await _api.request(
+      ApiMethod.post,
+      [..._base, _id(id), 'submit'],
+      ifMatch: revision == null ? null : '"$revision"',
+      expectedSuccessStatus: 200,
+    );
     if (response
         case {
           'gameId': final String gameId,
@@ -112,6 +117,93 @@ class ApiGameDrafts {
         submittedAt: decodeApiUtc(submitted),
       );
     }
+    throw _invalid;
+  }
+
+  Future<String> reserveCreatorPicture(String gameId, int stepNumber) async {
+    _requireMutations();
+
+    if (stepNumber <= 0) {
+      throw const ApiException(ApiError.rejected);
+    }
+
+    final response = await _api.request(ApiMethod.post, [
+      ..._base,
+      _id(gameId),
+      'stages',
+      stepNumber.toString(),
+      'pictures',
+      'reservations',
+    ], expectedSuccessStatus: 200);
+
+    if (response case {
+      'reservationId': final String reservationId,
+      'expiresAtUtc': final String expiresAt,
+    } when isApiGuid(reservationId)) {
+      final expiry = DateTime.tryParse(expiresAt);
+
+      if (expiry != null && expiry.isAfter(DateTime.now().toUtc())) {
+        return reservationId;
+      }
+    }
+
+    throw _invalid;
+  }
+
+  Future<String> uploadCreatorPicture(
+    String gameId,
+    int stepNumber,
+    String reservationId,
+    List<int> jpegBytes,
+  ) async {
+    _requireMutations();
+
+    if (stepNumber <= 0 ||
+        jpegBytes.length < 4 ||
+        jpegBytes.length > 12 * 1024 * 1024 ||
+        jpegBytes[0] != 255 ||
+        jpegBytes[1] != 216 ||
+        jpegBytes[2] != 255) {
+      throw const ApiException(ApiError.rejected);
+    }
+
+    final boundary = 'wayhunter-${DateTime.now().microsecondsSinceEpoch}';
+
+    final multipart = <int>[
+      ...utf8.encode(
+        '--$boundary\r\n'
+        'Content-Disposition: form-data; '
+        'name="file"; filename="creator-picture.jpg"\r\n'
+        'Content-Type: image/jpeg\r\n\r\n',
+      ),
+      ...jpegBytes,
+      ...utf8.encode('\r\n--$boundary--\r\n'),
+    ];
+
+    final response = await _api.request(
+      ApiMethod.post,
+      [
+        ..._base,
+        _id(gameId),
+        'stages',
+        stepNumber.toString(),
+        'pictures',
+        'reservations',
+        _id(reservationId),
+      ],
+      rawBody: multipart,
+      rawContentType: 'multipart/form-data; boundary=$boundary',
+      timeout: const Duration(minutes: 4),
+      expectedSuccessStatus: 200,
+    );
+
+    if (response case {
+      'mediaId': final String mediaId,
+      'verified': true,
+    } when isApiGuid(mediaId)) {
+      return mediaId;
+    }
+
     throw _invalid;
   }
 
@@ -151,6 +243,14 @@ class ApiGameDrafts {
             (expectedId == null || _sameId(id, expectedId)) &&
             _validRevision(revision)) {
       final stages = <GameDraftStage>[];
+      final map = value as Map<String, Object?>;
+      final lat = map['latitude'], lon = map['longitude'];
+      if ((lat == null) != (lon == null) ||
+          (lat != null && (lat is! num || !lat.isFinite || lat.abs() > 90)) ||
+          (lon != null && (lon is! num || !lon.isFinite || lon.abs() > 180))) {
+        throw _invalid;
+      }
+      if (map['district'] != null && map['district'] is! String) throw _invalid;
       for (final item in rawStages) {
         if (item
             case {
@@ -170,6 +270,9 @@ class ApiGameDrafts {
         id: id,
         title: title,
         description: description,
+        district: map['district'] as String?,
+        latitude: (lat as num?)?.toDouble(),
+        longitude: (lon as num?)?.toDouble(),
         durationMinutes: duration,
         stages: List.unmodifiable(stages),
         revision: revision,

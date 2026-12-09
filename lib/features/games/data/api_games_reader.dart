@@ -4,6 +4,15 @@ import 'package:wayhunter_mobile/core/network/session_api.dart';
 
 import '../domain/games_reader.dart';
 
+class GamesPayloadFormatException implements Exception {
+  const GamesPayloadFormatException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class ApiGamesReader implements GamesReader {
   const ApiGamesReader(this._api);
 
@@ -11,8 +20,15 @@ class ApiGamesReader implements GamesReader {
   static const _invalid = ApiException(ApiError.invalidResponse);
 
   @override
-  Future<List<PublicGame>> readGames() async =>
-      _list(await _get([]), (item) => _game(_object(item)));
+  Future<List<PublicGame>> readGames({String? district}) async => _list(
+    await _get(
+      [],
+      query: district == null || district.trim().isEmpty
+          ? null
+          : {'district': district.trim()},
+    ),
+    (item) => _game(_object(item)),
+  );
 
   @override
   Future<PublicGameDetails?> readGame(String id) async {
@@ -34,6 +50,7 @@ class ApiGamesReader implements GamesReader {
   Future<List<MyGameAttempt>> readMyAttempts() async =>
       _list(await _get(['me', 'attempts']), _attempt);
 
+  @override
   Future<List<CreatedGameSummary>> readMyGames() async =>
       _list(await _get(['me']), (entry) {
         final dto = _object(entry);
@@ -63,15 +80,17 @@ class ApiGamesReader implements GamesReader {
           status,
           id: id,
           expiresAt: expiry,
+          rejectionReason: _field<String?>(dto, 'rejectionReason'),
         );
       });
 
-  Future<Object?> _get(List<String> path) => _api.request(ApiMethod.get, [
-    'api',
-    'mobile',
-    'games',
-    ...path,
-  ], expectedSuccessStatus: 200);
+  Future<Object?> _get(List<String> path, {Map<String, String>? query}) =>
+      _api.request(
+        ApiMethod.get,
+        ['api', 'mobile', 'games', ...path],
+        query: query,
+        expectedSuccessStatus: 200,
+      );
 
   static PublicGame _game(Map<String, Object?> dto) {
     final title = _field<String>(dto, 'title');
@@ -85,6 +104,7 @@ class ApiGamesReader implements GamesReader {
       id: _id(dto, 'gameId'),
       title: title,
       description: _field<String?>(dto, 'description'),
+      district: _field<String?>(dto, 'district'),
       durationMinutes: minutes,
       publishedAt: published,
       expiresAt: expires,
@@ -105,31 +125,70 @@ class ApiGamesReader implements GamesReader {
       4 => GameAttemptStatus.rejected,
       _ => throw _invalid,
     };
+    final isVerifiedWinner = _field<bool?>(dto, 'isVerifiedWinner') ?? false;
+
+    final rewardCoins = _field<int?>(dto, 'rewardCoins');
+
+    if (isVerifiedWinner && status != GameAttemptStatus.completed) {
+      throw _invalid;
+    }
+
+    if (rewardCoins != null && (!isVerifiedWinner || rewardCoins <= 0)) {
+      throw _invalid;
+    }
+
     return (
       id: _id(dto, 'attemptId'),
       gameId: _id(dto, 'gameId'),
       startedAt: started,
       deadline: deadline,
       status: status,
+      isVerifiedWinner: isVerifiedWinner,
+      rewardCoins: rewardCoins,
       currentStepNumber: _count(dto, 'currentStepNumber'),
       totalSteps: _count(dto, 'totalSteps'),
     );
   }
 
   static List<T> _list<T>(Object? value, T Function(Object?) decode) {
-    if (value is! List<Object?>) throw _invalid;
+    if (value is! List<Object?>) {
+      throw GamesPayloadFormatException(
+        'Expected a JSON array but received ${value.runtimeType}.',
+      );
+    }
     return List.unmodifiable(value.map(decode));
   }
 
   static Map<String, Object?> _object(Object? value) {
     if (value is Map<String, Object?>) return value;
-    throw _invalid;
+    throw GamesPayloadFormatException(
+      'Expected a game JSON object but received ${value.runtimeType}.',
+    );
   }
 
   static T _field<T>(Map<String, Object?> dto, String key) {
-    final value = dto[key];
-    if (dto.containsKey(key) && value is T) return value;
-    throw _invalid;
+    // ASP.NET normally emits camelCase, but some local/dev serializer profiles
+    // preserve DTO PascalCase. JSON member names are case-insensitive for these
+    // DTOs so either wire representation can be read consistently.
+    Object? value;
+    var containsKey = false;
+    for (final entry in dto.entries) {
+      if (entry.key.toLowerCase() == key.toLowerCase()) {
+        containsKey = true;
+        value = entry.value;
+        break;
+      }
+    }
+    // System.Text.Json may omit null DTO members (for example District) from
+    // the response. Treat an omitted nullable member the same as JSON null.
+    if (!containsKey && null is T) return null as T;
+    if (containsKey && value is T) return value;
+    final keys = dto.keys.toList()..sort();
+    throw GamesPayloadFormatException(
+      containsKey
+          ? 'Game field "$key" has an unexpected value type.'
+          : 'Game response is missing "$key". Fields received: ${keys.join(', ')}.',
+    );
   }
 
   static String _id(Map<String, Object?> dto, String key) {

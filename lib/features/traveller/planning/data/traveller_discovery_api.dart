@@ -42,6 +42,96 @@ typedef WeatherForecast = ({
   List<WeatherReading> forecasts,
 });
 
+class WeatherDetails {
+  const WeatherDetails({
+    this.weatherCode,
+    this.humidityPercent,
+    this.feelsLikeCelsius,
+    this.isDay,
+    this.precipitationMillimeters,
+    this.rainMillimeters,
+    this.cloudCoverPercent,
+    this.windSpeedKmh,
+    this.windDirectionDegrees,
+  });
+
+  final int? weatherCode;
+  final double? humidityPercent;
+  final double? feelsLikeCelsius;
+  final bool? isDay;
+  final double? precipitationMillimeters;
+  final double? rainMillimeters;
+  final double? cloudCoverPercent;
+  final double? windSpeedKmh;
+  final double? windDirectionDegrees;
+
+  factory WeatherDetails.fromJson(Map<String, Object?> json) {
+    double? number(String key) {
+      final value = json[key];
+      return value is num && value.isFinite ? value.toDouble() : null;
+    }
+
+    double? range(String key, double min, double max) {
+      final value = number(key);
+      return value != null && value >= min && value <= max ? value : null;
+    }
+
+    double? nonNegative(String key) {
+      final value = number(key);
+      return value != null && value >= 0 ? value : null;
+    }
+
+    final code = json['weatherCode'];
+    final daylight = json['isDay'];
+
+    return WeatherDetails(
+      weatherCode: code is int ? code : null,
+      humidityPercent: range('humidityPercent', 0, 100),
+      feelsLikeCelsius: number('feelsLikeCelsius'),
+      isDay: daylight is bool ? daylight : null,
+      precipitationMillimeters: nonNegative('precipitationMillimeters'),
+      rainMillimeters: nonNegative('rainMillimeters'),
+      cloudCoverPercent: range('cloudCoverPercent', 0, 100),
+      windSpeedKmh: nonNegative('windSpeedKmh'),
+      windDirectionDegrees: range('windDirectionDegrees', 0, 360),
+    );
+  }
+
+  bool get isThunderstorm => const [95, 96, 99].contains(weatherCode);
+
+  bool get isFog => const [45, 48].contains(weatherCode);
+
+  bool get isRainy => const [
+    51,
+    53,
+    55,
+    56,
+    57,
+    61,
+    63,
+    65,
+    66,
+    67,
+    80,
+    81,
+    82,
+    95,
+    96,
+    99,
+  ].contains(weatherCode);
+
+  bool get isSnowy => const [71, 73, 75, 77, 85, 86].contains(weatherCode);
+
+  bool get isCloudy => const [1, 2, 3].contains(weatherCode);
+
+  bool get isClear => weatherCode == 0;
+}
+
+typedef DetailedCurrentWeather = ({
+  CurrentWeather weather,
+  WeatherDetails details,
+});
+
 class TravellerDiscoveryApi {
   TravellerDiscoveryApi(ApiClient client, this._session)
     : _api = SessionApi(client, _session);
@@ -87,6 +177,32 @@ class TravellerDiscoveryApi {
         observation: _weather(observation, 'observedAtUtc'),
       );
     }
+    throw _invalid;
+  }
+
+  Future<DetailedCurrentWeather> detailedWeather(
+    TravellerCoordinates point,
+  ) async {
+    final response = await _read(point, ['weather']);
+
+    if (response case {
+      'status': final String status,
+      'cachedAtUtc': final String cachedAt,
+      'fromCache': final bool fromCache,
+      'observation': final Map<String, Object?> observation,
+    } when _coordinates(observation) == point) {
+      return (
+        weather: (
+          isStale: _stale(status),
+          fromCache: fromCache,
+          provider: _provider(observation),
+          cachedAtUtc: decodeApiUtc(cachedAt),
+          observation: _weather(observation, 'observedAtUtc'),
+        ),
+        details: WeatherDetails.fromJson(observation),
+      );
+    }
+
     throw _invalid;
   }
 

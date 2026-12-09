@@ -50,3 +50,23 @@ app.*.map.json
 .env
 .env.*
 !.env.example
+/dart-defines.local.json
+
+# WAYHUNTER - Local development backups
+*.bak
+.playwright-mcp/
+imperial_ui_backup_*/
+backup-home-images-*/
+
+# Private certificates and signing credentials
+*.pfx
+*.p12
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+
+# Local configuration
+dart-defines.local.json
+/dart-defines.local.json.*

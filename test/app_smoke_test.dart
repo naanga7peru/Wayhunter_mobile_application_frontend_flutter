@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayhunter_mobile/app/wayhunter_app.dart';
@@ -7,10 +8,19 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const WayhunterApp());
-    expect(find.text('Choose a module'), findsOneWidget);
-    await tester.tap(find.text('Location Hunter').first);
     await tester.pumpAndSettle();
-    expect(find.text('Add New Place'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsOneWidget);
+
+    for (final module in ['traveler', 'hunter', 'game']) {
+      expect(find.byKey(ValueKey('home-module-$module')), findsOneWidget);
+    }
+
+    final hunterCard = find.byKey(const ValueKey('home-module-hunter'));
+
+    await tester.ensureVisible(hunterCard);
+    expect(hunterCard.hitTestable(), findsOneWidget);
+    await tester.tap(hunterCard);
+    await tester.pumpAndSettle();
+    expect(find.text('Add a new place'), findsOneWidget);
+    expect(find.byType(WayhunterAnimatedNavigationBar), findsOneWidget);
   });
 }

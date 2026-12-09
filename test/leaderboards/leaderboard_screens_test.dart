@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -77,7 +78,7 @@ void main() {
       );
       expect(find.text('9 valid finished trips'), findsOneWidget);
       expect(find.text('You (DEMO)'), findsOneWidget);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(WayhunterAnimatedNavigationBar), findsOneWidget);
 
       await tester.tap(currentUser);
       await tester.pumpAndSettle();
@@ -87,13 +88,17 @@ void main() {
       expect(find.text('9 valid finished trips'), findsOneWidget);
       expect(find.text(demoLabel), findsOneWidget);
       expect(find.text(previewCurrentUser.id), findsNothing);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
 
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(currentUser, findsOneWidget);
       expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        tester
+            .widget<WayhunterAnimatedNavigationBar>(
+              find.byType(WayhunterAnimatedNavigationBar),
+            )
+            .selectedIndex,
         2,
       );
       expect(find.text('Traveller rankings'), findsOneWidget);
@@ -150,14 +155,14 @@ void main() {
     'existing typed named destination opens its category and returns Home',
     (tester) async {
       await tester.pumpWidget(const WayhunterApp());
-      final context = tester.element(find.text('Choose a module'));
+      final context = tester.element(find.text('Choose your adventure'));
       const AppDestination.leaderboard(ModuleId.game).open(context);
       await tester.pumpAndSettle();
       expect(find.text('Game rankings'), findsOneWidget);
       expect(find.text('Rankings unavailable'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Choose a module'), findsOneWidget);
+      expect(find.text('Choose your adventure'), findsOneWidget);
     },
   );
 }

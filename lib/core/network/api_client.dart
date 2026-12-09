@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:wayhunter_mobile/core/auth/access_token_source.dart';
 
@@ -19,23 +20,38 @@ enum ApiError {
 }
 
 class ApiException implements Exception {
-  const ApiException(this.kind, {this.statusCode, this.retryAfterSeconds});
+  const ApiException(
+    this.kind, {
+    this.statusCode,
+    this.retryAfterSeconds,
+    this.apiCode,
+    this.apiMessage,
+  });
 
   final ApiError kind;
   final int? statusCode;
   final int? retryAfterSeconds;
+  final String? apiCode;
+  final String? apiMessage;
 
   @override
   String toString() => 'ApiException(${kind.name}, status: $statusCode)';
 }
 
 class TransportRequest {
-  const TransportRequest(this.method, this.uri, this.headers, this.body);
+  const TransportRequest(
+    this.method,
+    this.uri,
+    this.headers,
+    this.body, {
+    this.rawBody,
+  });
 
   final ApiMethod method;
   final Uri uri;
   final Map<String, String> headers;
   final String? body;
+  final List<int>? rawBody;
 }
 
 class TransportResponse {
@@ -59,9 +75,13 @@ class ApiClient {
     required Uri? baseUrl,
     required HttpTransport transport,
     required AccessTokenSource tokens,
+    bool allowEmulatorHttp = false,
     Duration timeout = const Duration(seconds: 15),
     void Function() Function()? captureUnauthorizedHandler,
-  }) : _baseUrl = validatedBaseUrl(baseUrl),
+  }) : _baseUrl = validatedBaseUrl(
+         baseUrl,
+         allowEmulatorHttp: allowEmulatorHttp,
+       ),
        _transport = transport,
        _tokens = tokens,
        _timeout = timeout,
@@ -80,12 +100,16 @@ class ApiClient {
     List<String> path, {
     Map<String, String>? query,
     Object? jsonBody,
+    List<int>? rawBody,
+    String? rawContentType,
     bool requiresSession = false,
     String? ifMatch,
     String? idempotencyKey,
     int? expectedSuccessStatus,
     void Function(int statusCode)? onSuccessStatus,
     Duration? timeout,
+    String? binaryResponseType,
+    int? maximumResponseBytes,
   }) async {
     final baseUrl = _baseUrl;
     if (baseUrl == null) throw const ApiException(ApiError.unavailable);
@@ -99,7 +123,27 @@ class ApiClient {
       ],
       queryParameters: query,
     );
-    final headers = <String, String>{'Accept': 'application/json'};
+    if (binaryResponseType != null &&
+        (method != ApiMethod.get ||
+            !requiresSession ||
+            maximumResponseBytes == null ||
+            maximumResponseBytes <= 0 ||
+            maximumResponseBytes > 16 * 1024 * 1024 ||
+            !const {
+              'image/jpeg',
+              'image/png',
+              'video/mp4',
+            }.contains(binaryResponseType))) {
+      throw ArgumentError('Invalid binary response configuration.');
+    }
+
+    final headers = <String, String>{
+      'Accept': binaryResponseType ?? 'application/json',
+    };
+
+    if (binaryResponseType != null) {
+      headers['Cache-Control'] = 'no-store';
+    }
     if (ifMatch != null) {
       if (_strongEntityTag.stringMatch(ifMatch) != ifMatch) {
         throw ArgumentError('If-Match requires a single strong entity tag.');
@@ -114,9 +158,17 @@ class ApiClient {
       }
       headers['Idempotency-Key'] = idempotencyKey;
     }
+    if (jsonBody != null && rawBody != null) {
+      throw ArgumentError('JSON and raw request bodies cannot be combined.');
+    }
     final body = jsonBody == null ? null : jsonEncode(jsonBody);
     if (body != null) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
+    } else if (rawBody != null) {
+      if (rawContentType == null || rawContentType.trim().isEmpty) {
+        throw ArgumentError('Raw request content type is required.');
+      }
+      headers['Content-Type'] = rawContentType;
     }
     void Function()? onUnauthorized;
     if (requiresSession) {
@@ -129,7 +181,7 @@ class ApiClient {
     final TransportResponse response;
     try {
       response = await _transport
-          .send(TransportRequest(method, uri, headers, body))
+          .send(TransportRequest(method, uri, headers, body, rawBody: rawBody))
           .timeout(timeout ?? _timeout);
     } on TimeoutException {
       throw const ApiException(ApiError.timeout);
@@ -148,18 +200,56 @@ class ApiClient {
         >= 500 && < 600 => ApiError.server,
         _ => ApiError.rejected,
       };
+      String? apiCode;
+      String? apiMessage;
+      try {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, Object?>) {
+          final code = decoded['code'];
+          final message = decoded['message'];
+          if (code is String && code.trim().isNotEmpty) {
+            final cleanCode = code.trim();
+            apiCode = cleanCode.length > 80
+                ? cleanCode.substring(0, 80)
+                : cleanCode;
+          }
+          if (message is String && message.trim().isNotEmpty) {
+            final cleanMessage = message.trim().replaceAll(
+              RegExp(r'[\r\n\t]+'),
+              ' ',
+            );
+            apiMessage = cleanMessage.length > 240
+                ? cleanMessage.substring(0, 240)
+                : cleanMessage;
+          }
+        }
+      } on FormatException {
+        // Keep the HTTP status fallback when the server response isn't JSON.
+      }
       throw ApiException(
         kind,
         statusCode: status,
         retryAfterSeconds: status == 429
             ? _retryAfterSeconds(response.retryAfter)
             : null,
+        apiCode: apiCode,
+        apiMessage: apiMessage,
       );
     }
     if (expectedSuccessStatus != null && status != expectedSuccessStatus) {
       throw ApiException(ApiError.invalidResponse, statusCode: status);
     }
     onSuccessStatus?.call(status);
+    if (binaryResponseType != null) {
+      if (status != 200 ||
+          response.bodyBytes.isEmpty ||
+          response.bodyBytes.length > maximumResponseBytes!) {
+        throw ApiException(ApiError.invalidResponse, statusCode: status);
+      }
+
+      return Uint8List.fromList(response.bodyBytes);
+    }
+
     if (response.bodyBytes.isEmpty || status == 204) return null;
     try {
       return jsonDecode(utf8.decode(response.bodyBytes));
@@ -168,9 +258,12 @@ class ApiClient {
     }
   }
 
-  static Uri? validatedBaseUrl(Uri? url) {
+  static Uri? validatedBaseUrl(Uri? url, {bool allowEmulatorHttp = false}) {
     if (url == null ||
-        url.scheme != 'https' ||
+        (url.scheme != 'https' &&
+            !(allowEmulatorHttp &&
+                url.scheme == 'http' &&
+                url.host == '10.0.2.2')) ||
         url.host.isEmpty ||
         url.userInfo.isNotEmpty ||
         url.hasQuery ||

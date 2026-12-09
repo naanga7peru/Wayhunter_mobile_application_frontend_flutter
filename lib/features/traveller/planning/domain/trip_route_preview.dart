@@ -19,7 +19,7 @@ class TripRoutePreview {
 
   static bool supportsStops(List<TripStop> stops) =>
       stops.length >= 2 &&
-      stops.length <= 27 &&
+      stops.length <= 25 &&
       stops.every(
         (stop) =>
             stop.latitude != null &&

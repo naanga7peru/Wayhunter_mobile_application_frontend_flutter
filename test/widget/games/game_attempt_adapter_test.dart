@@ -94,6 +94,38 @@ void main() {
     enabled: enabled,
   );
 
+  for (final (wireStatus, expectedStatus) in [
+    (1, 'InProgress'),
+    ('InProgress', 'InProgress'),
+  ]) {
+    test('reads current stage with $wireStatus progress status', () async {
+      final deadline = DateTime.now().toUtc().add(
+        const Duration(minutes: 20),
+      );
+      final transport = FakeTransport(
+        (_) async => _response({
+          'attemptId': _attempt,
+          'gameId': _game,
+          'currentStepNumber': 1,
+          'totalSteps': 1,
+          'progressStatus': wireStatus,
+          'deadlineUtc': deadline.toIso8601String(),
+          'textHints': ['Find the hidden marker'],
+          'hasPhotoHint': false,
+        }),
+      );
+
+      final stage = await starter(
+        transport,
+      ).readCurrentStage(GameAttemptPreviewArgs(_game, attemptId: _attempt));
+
+      expect(stage.progressStatus, expectedStatus);
+      expect(stage.textHints, ['Find the hidden marker']);
+      expect(transport.requests.single.uri.path,
+          '/api/mobile/games/$_game/attempts/$_attempt/current-stage');
+    });
+  }
+
   for (final (status, resumed) in [(201, false), (200, true)]) {
     test(
       'start/resume accepts HTTP $status and reads authoritative status',
@@ -354,11 +386,11 @@ void main() {
         ])).state,
         GameRecoveryState.uncertain,
       );
-      final expired = await read([
+      final legacyDeadline = await read([
         {..._dto, 'deadlineUtc': '2026-11-28T08:15:00Z'},
       ]);
-      expect(expired.state, GameRecoveryState.expired);
-      expect(expired.attempt?.status, GameAttemptStatus.inProgress);
+      expect(legacyDeadline.state, GameRecoveryState.progressAvailable);
+      expect(legacyDeadline.attempt?.status, GameAttemptStatus.inProgress);
       expect(
         (await read([
           _dto,

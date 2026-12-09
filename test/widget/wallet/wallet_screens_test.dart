@@ -402,24 +402,70 @@ void main() {
   );
 
   testWidgets(
-    'My Vouchers has no collection read and recovers a verified known ID',
+    'My Vouchers reads server requests and opens verified status details',
     (tester) async {
       final wallet = _RoutedWallet()
         ..respond = (request) {
+          if (request.uri.path == _requestListPath) {
+            if (request.uri.queryParameters['issuedOnly'] == 'true') {
+              return _json(200, {
+                'ownerUserId': 'owner',
+                'page': 1,
+                'pageSize': 50,
+                'totalCount': 0,
+                'items': <Object?>[],
+              });
+            }
+            return _json(200, {
+              'ownerUserId': 'owner',
+              'page': 1,
+              'pageSize': 50,
+              'totalCount': 1,
+              'items': [
+                {
+                  'requestId': _requestId,
+                  'costCoins': 10000,
+                  'status': 1,
+                  'requestedAtUtc': _date,
+                },
+              ],
+            });
+          }
           expect(request.uri.path, _requestPath);
           return _json(200, _ownedRequest(1));
         };
       await wallet.open(tester);
       await tapLabel(tester, 'My Vouchers');
-      expect(find.text('My Vouchers unavailable'), findsOneWidget);
+      expect(find.text('Pending review'), findsOneWidget);
       expect(wallet.requests.map((request) => request.uri.path), [
         '$_walletPath/me',
+        _requestListPath,
       ]);
+      await tapLabel(tester, 'Pending review');
+      expect(find.text('Pending Admin review'), findsOneWidget);
+      expect(find.text('Request ID: $_requestId'), findsOneWidget);
+      expect(find.text('10,000 Coins'), findsOneWidget);
+      expect(find.textContaining('Requested '), findsOneWidget);
+      expect(find.text('Review cancellation'), findsNothing);
+      expect(find.text('Check voucher issuance'), findsNothing);
+      expect(wallet.requests.map((request) => request.uri.path), [
+        '$_walletPath/me',
+        _requestListPath,
+        _requestPath,
+      ]);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tapLabel(tester, 'Issued & used');
+      expect(wallet.requests.last.uri.path, _requestListPath);
+      expect(wallet.requests.last.uri.queryParameters['issuedOnly'], 'true');
+      expect(find.text('No vouchers in this list'), findsOneWidget);
+      await tapLabel(tester, 'All requests');
+      expect(wallet.requests.last.uri.queryParameters['issuedOnly'], 'false');
       await tapLabel(tester, 'Find voucher request');
       await tester.enterText(find.byType(TextFormField), '../not-an-id');
       await tapLabel(tester, 'Find request');
       expect(find.text('Enter a valid request ID.'), findsOneWidget);
-      expect(wallet.requests, hasLength(1));
+      expect(wallet.requests, hasLength(5));
       await tester.enterText(
         find.byType(TextFormField),
         '  ${_requestId.toUpperCase()}  ',
@@ -433,6 +479,10 @@ void main() {
       expect(find.text('Check voucher issuance'), findsNothing);
       expect(wallet.requests.map((request) => request.uri.path), [
         '$_walletPath/me',
+        _requestListPath,
+        _requestPath,
+        _requestListPath,
+        _requestListPath,
         _requestPath,
       ]);
     },
@@ -736,6 +786,7 @@ const _walletPath = '/api/mobile/coins-wallet';
 const _requestId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const _offerId = '22222222-2222-3333-4444-555555555555';
 const _requestPath = '$_walletPath/vouchers/requests/$_requestId';
+const _requestListPath = '$_walletPath/vouchers/requests';
 const _date = '2026-11-21T09:00:00Z';
 const _liveOffer = {
   'offerId': _offerId,
@@ -871,6 +922,18 @@ class _RedemptionRepository implements VoucherRedemptionRepository {
       decisionReason: cancelReason,
     );
   }
+
+  @override
+  Future<VoucherRedemptionRequestPage> listRequests({
+    int page = 1,
+    int pageSize = 20,
+    bool issuedOnly = false,
+  }) async => (
+    page: page,
+    pageSize: pageSize,
+    totalCount: 0,
+    items: const <VoucherRedemptionRequestSummary>[],
+  );
 
   @override
   Future<VoucherRedemptionRequest> cancel(String requestId, String reason) {

@@ -10,6 +10,8 @@ class TravellerPlace {
     required this.longitude,
     required this.provider,
     required this.isVerified,
+    this.address,
+    this.distanceMeters,
   });
 
   final String id;
@@ -18,6 +20,8 @@ class TravellerPlace {
   final num longitude;
   final String provider;
   final bool isVerified;
+  final String? address;
+  final num? distanceMeters;
 
   static bool isValidProviderId(String id) =>
       RegExp(r'[A-Za-z0-9_-]{1,512}').stringMatch(id) == id;
@@ -48,6 +52,13 @@ class TravellerPlace {
         longitude: longitude,
         provider: provider,
         isVerified: isVerified,
+        address: value['address'] is String ? value['address'] as String : null,
+        distanceMeters:
+            value['distanceMeters'] is num &&
+                (value['distanceMeters'] as num).isFinite &&
+                (value['distanceMeters'] as num) >= 0
+            ? value['distanceMeters'] as num
+            : null,
       );
     }
     throw const ApiException(ApiError.invalidResponse);

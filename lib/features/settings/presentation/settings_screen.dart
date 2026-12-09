@@ -5,6 +5,9 @@ import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_states.dart';
 import 'package:wayhunter_mobile/core/widgets/wayhunter_surface.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/auth_gate.dart';
+import 'package:wayhunter_mobile/features/auth/presentation/auth_visuals.dart';
+import 'package:wayhunter_mobile/features/profile/data/my_password_api.dart';
+import 'package:wayhunter_mobile/features/profile/presentation/password_change_screen.dart';
 import 'package:wayhunter_mobile/features/notifications/data/notifications_api.dart';
 import 'package:wayhunter_mobile/features/notifications/presentation/notifications_screen.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/presentation/trip_plan_widgets.dart';
@@ -16,58 +19,216 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.permissions,
     required this.notifications,
+    this.password,
   });
 
   final DevicePermissions permissions;
   final NotificationsApi notifications;
+  final MyPasswordApi? password;
 
   void _open(BuildContext context, Widget body) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => WayhunterPageScaffold(appBar: AppBar(), body: body),
+        builder: (_) {
+          if (body is PasswordChangeScreen) {
+            return body;
+          }
+
+          if (body is NotificationPreferencesScreen) {
+            return Scaffold(backgroundColor: AuthBlue.pale, body: body);
+          }
+
+          if (body is _InfoScreen) {
+            return Scaffold(
+              backgroundColor: AuthBlue.pale,
+              appBar: AppBar(
+                backgroundColor: AuthBlue.pale,
+                foregroundColor: AuthBlue.navy,
+                centerTitle: true,
+                title: Image.asset(
+                  'assets/images/branding/wayhunter_logo.png',
+                  width: 145,
+                  height: 48,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.high,
+                ),
+              ),
+              body: body,
+            );
+          }
+
+          return Scaffold(
+            backgroundColor: AuthBlue.pale,
+            appBar: AppBar(
+              backgroundColor: AuthBlue.pale,
+              foregroundColor: AuthBlue.navy,
+              centerTitle: true,
+              title: Image.asset(
+                'assets/images/branding/wayhunter_logo.png',
+                width: 145,
+                height: 48,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.high,
+              ),
+            ),
+            body: Theme(
+              data: Theme.of(context).copyWith(
+                colorScheme: ColorScheme.fromSeed(seedColor: AuthBlue.blue),
+              ),
+              child: AuthBlueBackground(child: body),
+            ),
+          );
+        },
       ),
     );
   }
 
   @override
-  Widget build(BuildContext context) => TripContent(
-    title: 'Settings',
-    children: [
-      WayhunterSurfaceCard(
-        padding: EdgeInsets.zero,
+  Widget build(BuildContext context) => AuthBlueBackground(
+    child: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const AuthBrand(compact: true),
+              const SizedBox(height: 18),
+              const Text(
+                'Settings',
+                style: TextStyle(
+                  color: AuthBlue.navy,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AuthGlassCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    for (final (label, icon, screen) in <(String, IconData, Widget)>[
+                      (
+                        'Security and password',
+                        Icons.lock_outline,
+                        password == null
+                            ? const _AccountSecurity()
+                            : PasswordChangeScreen(api: password!),
+                      ),
+                      ('Language', Icons.language, const _LanguageSettings()),
+                      (
+                        'Privacy & Permissions',
+                        Icons.privacy_tip_outlined,
+                        _PrivacySettings(permissions: permissions),
+                      ),
+                      (
+                        'My contacts',
+                        Icons.contacts_outlined,
+                        const _InfoScreen(
+                          title: 'My contacts',
+                          icon: Icons.person_outline,
+                          message: 'Contact access is managed on your device.',
+                        ),
+                      ),
+                      (
+                        'Notification preferences',
+                        Icons.notifications_outlined,
+                        NotificationPreferencesScreen(api: notifications),
+                      ),
+                      ('Help & About', Icons.info_outline, const _HelpAbout()),
+                      (
+                        'About Wayhunter',
+                        Icons.explore_outlined,
+                        const _InfoScreen(
+                          title: 'About Wayhunter',
+                          icon: Icons.explore_outlined,
+                          message:
+                              'Trip planning, local discoveries and location challenges across Sri Lanka.',
+                        ),
+                      ),
+                      (
+                        'Delete account',
+                        Icons.warning_amber_outlined,
+                        const _InfoScreen(
+                          title: 'Delete account?',
+                          icon: Icons.warning_amber_outlined,
+                          message:
+                              'Account deletion requests are unavailable from this app.',
+                        ),
+                      ),
+                    ])
+                      ListTile(
+                        dense: true,
+                        leading: Icon(icon, color: AuthBlue.blue),
+                        title: Text(label),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(context, screen),
+                      ),
+                    const Divider(height: 1),
+                    const AuthSignOutTile(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _InfoScreen extends StatelessWidget {
+  const _InfoScreen({
+    required this.title,
+    required this.icon,
+    required this.message,
+  });
+  final String title;
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => AuthBlueBackground(
+    child: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (label, icon, screen) in <(String, IconData, Widget)>[
-              (
-                'Account & Security',
-                Icons.lock_outline,
-                const _AccountSecurity(),
+            const SizedBox(height: 20),
+            AuthGlassCard(
+              child: Column(
+                children: [
+                  Icon(icon, color: AuthBlue.blue, size: 45),
+                  const SizedBox(height: 10),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: AuthBlue.navy,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 23,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AuthBlue.navy),
+                  ),
+                ],
               ),
-              ('Language', Icons.language, const _LanguageSettings()),
-              (
-                'Privacy & Permissions',
-                Icons.privacy_tip_outlined,
-                _PrivacySettings(permissions: permissions),
-              ),
-              (
-                'Notification preferences',
-                Icons.notifications_outlined,
-                NotificationPreferencesScreen(api: notifications),
-              ),
-              ('Help & About', Icons.info_outline, const _HelpAbout()),
-            ])
-              ListTile(
-                leading: Icon(icon),
-                title: Text(label),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _open(context, screen),
-              ),
-            const Divider(height: 1),
-            const AuthSignOutTile(),
+            ),
+            const Spacer(),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              style: authPrimaryStyle(),
+              child: const Text('Back to settings'),
+            ),
           ],
         ),
       ),
-    ],
+    ),
   );
 }
 

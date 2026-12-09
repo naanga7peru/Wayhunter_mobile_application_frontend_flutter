@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -27,7 +28,7 @@ void main() {
       final profile = find.byType(MyProfileScreen);
       final board = find.byType(LeaderboardHomeScreen);
 
-      expect(find.text('Hello, QA traveller'), findsOneWidget);
+      expect(find.text('Hi, QA traveller'), findsOneWidget);
       _expectNoShortcut(home);
       await _tap(tester, _tab('Leaderboard'));
       expect(
@@ -85,18 +86,20 @@ void main() {
       find.text('Your account cannot access this information.'),
       findsOneWidget,
     );
-    expect(find.text('Hello, QA traveller'), findsNothing);
-    expect(find.text('Choose a module'), findsOneWidget);
+    expect(find.text('Hi, QA traveller'), findsNothing);
+    expect(find.text('Choose your adventure'), findsOneWidget);
 
     await _tap(tester, find.text('Retry'));
-    expect(find.text('Hello, QA traveller'), findsOneWidget);
+    expect(find.text('Hi, QA traveller'), findsOneWidget);
     expect(find.text('Could not load profile'), findsNothing);
     expect(transport.profileReads, 3);
   });
 }
 
-Finder _tab(String label) =>
-    find.descendant(of: find.byType(NavigationBar), matching: find.text(label));
+Finder _tab(String label) => find.descendant(
+  of: find.byType(WayhunterAnimatedNavigationBar),
+  matching: find.text(label),
+);
 
 void _expectNoShortcut(Finder screen) {
   expect(screen, findsOneWidget);

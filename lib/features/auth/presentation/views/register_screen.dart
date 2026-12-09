@@ -1,16 +1,22 @@
+
 import 'package:flutter/material.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/auth_form.dart';
+import 'package:wayhunter_mobile/features/auth/presentation/auth_visuals.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key, this.onSubmit, this.onRegistered});
+  const RegisterScreen({
+    super.key,
+    this.onSubmit,
+    this.onRegistered,
+  });
 
   final Future<void> Function(
-    String displayName,
-    String email,
-    String password,
-    String confirmPassword,
-  )?
-  onSubmit;
+      String displayName,
+      String email,
+      String password,
+      String confirmPassword,
+      )? onSubmit;
+
   final ValueChanged<String>? onRegistered;
 
   @override
@@ -18,260 +24,409 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  final _formKey = GlobalKey<FormState>();
+  final _form = GlobalKey<FormState>();
 
-  final _nameController = TextEditingController();
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _confirmController = TextEditingController();
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
 
-  bool _submitting = false;
-  String? _error;
+  bool _busy = false;
   bool _showPassword = false;
-  bool _showConfirmPassword = false;
+  bool _showConfirm = false;
 
-  final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+  String? _error;
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _emailController.dispose();
-    _passwordController.dispose();
-    _confirmController.dispose();
+    _name.dispose();
+    _email.dispose();
+    _password.dispose();
+    _confirm.dispose();
     super.dispose();
   }
 
-  Future<void> _validateRegistration() async {
-    if (_submitting) return;
+  Future<void> _submit() async {
+    if (_busy || !_form.currentState!.validate()) return;
+
     FocusScope.of(context).unfocus();
 
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
     final submit = widget.onSubmit;
-    if (submit != null) {
-      final email = _emailController.text.trim();
-      setState(() {
-        _submitting = true;
-        _error = null;
-      });
-      try {
-        await submit(
-          _nameController.text.trim(),
-          email,
-          _passwordController.text,
-          _confirmController.text,
-        );
-        if (mounted) {
-          _passwordController.clear();
-          _confirmController.clear();
-          widget.onRegistered?.call(email);
-        }
-      } catch (error) {
-        if (mounted) setState(() => _error = authErrorMessage(error));
-      } finally {
-        if (mounted) setState(() => _submitting = false);
-      }
+
+    if (submit == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Registration API not connected yet.'),
+        ),
+      );
+
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Form valid. Registration API not connected yet.'),
-      ),
-    );
+    final email = _email.text.trim();
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      await submit(
+        _name.text.trim(),
+        email,
+        _password.text,
+        _confirm.text,
+      );
+
+      if (mounted) {
+        _password.clear();
+        _confirm.clear();
+
+        widget.onRegistered?.call(email);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = authErrorMessage(error));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
   }
 
+  Widget _field(
+      String label,
+      String hint,
+      IconData icon,
+      TextEditingController controller,
+      String? Function(String?) validator, {
+        bool obscure = false,
+        VoidCallback? toggle,
+        TextInputType? keyboardType,
+      }) => TextFormField(
+    controller: controller,
+    enabled: !_busy,
+    validator: validator,
+    keyboardType: keyboardType,
+    obscureText: obscure,
+
+    decoration: authInputDecoration(
+      label,
+      icon,
+      hint: hint,
+
+      suffix: toggle == null
+          ? null
+          : IconButton(
+        tooltip: obscure
+            ? 'Show password'
+            : 'Hide password',
+
+        onPressed: _busy ? null : toggle,
+
+        icon: Icon(
+          obscure
+              ? Icons.visibility_outlined
+              : Icons.visibility_off_outlined,
+          color: AuthBlue.blue,
+        ),
+      ),
+    ),
+  );
+
+  Widget _header() => Row(
+    children: [
+      IconButton.outlined(
+        tooltip: 'Back to Sign In',
+        onPressed: () => Navigator.maybePop(context),
+
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.white.withValues(alpha: 0.7),
+          side: const BorderSide(
+            color: AuthBlue.gold,
+          ),
+        ),
+
+        icon: const Icon(
+          Icons.arrow_back_rounded,
+          color: AuthBlue.navy,
+        ),
+      ),
+
+      const Expanded(
+        child: AuthBrand(compact: true),
+      ),
+
+      const SizedBox(width: 48),
+    ],
+  );
+
+  Widget _heading() => Column(
+    children: [
+      const Text(
+        'Create Account',
+        textAlign: TextAlign.center,
+
+        style: TextStyle(
+          color: AuthBlue.navy,
+          fontSize: 30,
+          fontWeight: FontWeight.w900,
+          letterSpacing: -0.6,
+        ),
+      ),
+
+      const SizedBox(height: 10),
+
+      Container(
+        width: 62,
+        height: 3,
+
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+
+          gradient: const LinearGradient(
+            colors: [
+              AuthBlue.gold,
+              AuthBlue.cyan,
+              AuthBlue.gold,
+            ],
+          ),
+        ),
+      ),
+
+      const SizedBox(height: 12),
+
+      const Text(
+        'Create your Wayhunter account.',
+        textAlign: TextAlign.center,
+
+        style: TextStyle(
+          color: AuthBlue.navy,
+          fontSize: 14,
+          height: 1.4,
+        ),
+      ),
+    ],
+  );
+
+  Widget _registerCard() => AuthGlassCard(
+    padding: const EdgeInsets.all(20),
+
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+
+      children: [
+        _heading(),
+
+        const SizedBox(height: 24),
+
+        _field(
+          'Full name',
+          'Your name',
+          Icons.person_outline_rounded,
+          _name,
+
+              (value) {
+            final name = value?.trim() ?? '';
+
+            if (name.isEmpty) {
+              return 'Name is required';
+            }
+
+            return name.length > 200
+                ? 'Name is too long'
+                : null;
+          },
+        ),
+
+        const SizedBox(height: 14),
+
+        _field(
+          'Email address',
+          'Your email',
+          Icons.mail_outline_rounded,
+          _email,
+          validateAuthEmail,
+          keyboardType: TextInputType.emailAddress,
+        ),
+
+        const SizedBox(height: 14),
+
+        _field(
+          'Password',
+          'Create password',
+          Icons.lock_outline_rounded,
+          _password,
+
+              (value) => (value?.length ?? 0) >= 8
+              ? null
+              : 'Use at least 8 characters',
+
+          obscure: !_showPassword,
+
+          toggle: () => setState(
+                () => _showPassword = !_showPassword,
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        _field(
+          'Confirm password',
+          'Repeat password',
+          Icons.lock_outline_rounded,
+          _confirm,
+
+              (value) {
+            if (value?.isNotEmpty != true) {
+              return 'Confirm your password';
+            }
+
+            return value == _password.text
+                ? null
+                : 'Passwords do not match';
+          },
+
+          obscure: !_showConfirm,
+
+          toggle: () => setState(
+                () => _showConfirm = !_showConfirm,
+          ),
+        ),
+
+        if (_error case final message?) ...[
+          const SizedBox(height: 14),
+
+          AuthFeedback(message),
+        ],
+
+        const SizedBox(height: 24),
+
+        AuthAnimatedPrimaryButton(
+          label: _busy
+              ? 'Creating account...'
+              : 'Create Account',
+
+          loading: _busy,
+
+          onPressed: _busy ? null : _submit,
+        ),
+
+        const SizedBox(height: 18),
+
+        Container(
+          height: 1,
+
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Colors.transparent,
+                AuthBlue.gold,
+                AuthBlue.lightGold,
+                AuthBlue.gold,
+                Colors.transparent,
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 6),
+
+        TextButton(
+          onPressed: () => Navigator.maybePop(context),
+
+          child: const Text(
+            'Already have an account? Sign In',
+            textAlign: TextAlign.center,
+
+            style: TextStyle(
+              color: AuthBlue.blue,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
-  Widget build(BuildContext context) {
-    return AuthDarkScaffold(
-      title: 'Create Account',
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: AuthBlue.pale,
+
+    body: AuthBlueBackground(
+      child: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            keyboardDismissBehavior:
+            ScrollViewKeyboardDismissBehavior.onDrag,
+
+            padding: const EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              24,
+            ),
+
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Form(
-                key: _formKey,
-                autovalidateMode: AutovalidateMode.onUserInteraction,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Icon(
-                      Icons.explore,
-                      color: Color(0xFF17C8E6),
-                      size: 52,
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Join Wayhunter',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Start exploring Sri Lanka',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 32),
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight > 36
+                    ? constraints.maxHeight - 36
+                    : 0,
+              ),
 
-                    TextFormField(
-                      controller: _nameController,
-                      enabled: !_submitting,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Full Name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                      validator: (value) {
-                        final name = value?.trim() ?? '';
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 440,
+                  ),
 
-                        if (name.isEmpty) {
-                          return 'Name is required';
-                        }
+                  child: Form(
+                    key: _form,
 
-                        if (name.length > 200) {
-                          return 'Name is too long';
-                        }
+                    autovalidateMode:
+                    AutovalidateMode.onUserInteraction,
 
-                        return null;
-                      },
-                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
 
-                    const SizedBox(height: 16),
+                      children: [
+                        _header(),
 
-                    TextFormField(
-                      controller: _emailController,
-                      enabled: !_submitting,
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.email_outlined),
-                      ),
-                      validator: (value) {
-                        final email = value?.trim() ?? '';
+                        const SizedBox(height: 20),
 
-                        if (email.isEmpty) {
-                          return 'Email is required';
-                        }
+                        TweenAnimationBuilder<double>(
+                          tween: Tween<double>(begin: 0, end: 1),
 
-                        if (!_emailPattern.hasMatch(email)) {
-                          return 'Enter a valid email';
-                        }
+                          duration: MediaQuery.of(context)
+                              .disableAnimations
+                              ? Duration.zero
+                              : const Duration(milliseconds: 700),
 
-                        return null;
-                      },
-                    ),
+                          curve: Curves.easeOutCubic,
 
-                    const SizedBox(height: 16),
+                          builder: (context, value, child) => Opacity(
+                            opacity: value,
 
-                    TextFormField(
-                      controller: _passwordController,
-                      enabled: !_submitting,
-                      obscureText: !_showPassword,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          tooltip: _showPassword
-                              ? 'Hide password'
-                              : 'Show password',
-                          icon: Icon(
-                            _showPassword
-                                ? Icons.visibility_off
-                                : Icons.visibility,
+                            child: Transform.translate(
+                              offset: Offset(0, 18 * (1 - value)),
+                              child: child,
+                            ),
                           ),
-                          onPressed: _submitting
-                              ? null
-                              : () => setState(
-                                  () => _showPassword = !_showPassword,
-                                ),
+
+                          child: _registerCard(),
                         ),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Password is required';
-                        }
-
-                        if (value.length < 8) {
-                          return 'Use at least 8 characters';
-                        }
-
-                        return null;
-                      },
+                      ],
                     ),
-
-                    const SizedBox(height: 16),
-
-                    TextFormField(
-                      controller: _confirmController,
-                      enabled: !_submitting,
-                      obscureText: !_showConfirmPassword,
-                      textInputAction: TextInputAction.done,
-                      decoration: InputDecoration(
-                        labelText: 'Confirm Password',
-                        prefixIcon: const Icon(Icons.lock_reset),
-                        suffixIcon: IconButton(
-                          tooltip: _showConfirmPassword
-                              ? 'Hide confirmation password'
-                              : 'Show confirmation password',
-                          icon: Icon(
-                            _showConfirmPassword
-                                ? Icons.visibility_off
-                                : Icons.visibility,
-                          ),
-                          onPressed: _submitting
-                              ? null
-                              : () => setState(
-                                  () => _showConfirmPassword =
-                                      !_showConfirmPassword,
-                                ),
-                        ),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Confirm your password';
-                        }
-
-                        if (value != _passwordController.text) {
-                          return 'Passwords do not match';
-                        }
-
-                        return null;
-                      },
-                    ),
-
-                    if (_error case final message?) ...[
-                      const SizedBox(height: 12),
-                      AuthFeedback(message),
-                    ],
-                    const SizedBox(height: 24),
-
-                    FilledButton(
-                      onPressed: _submitting ? null : _validateRegistration,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Text(
-                          _submitting
-                              ? 'Creating account...'
-                              : 'Create Account',
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }

@@ -37,11 +37,13 @@ class TripContent extends StatelessWidget {
     required this.title,
     required this.children,
     this.controller,
+    this.showBackButton = false,
   });
 
   final String title;
   final List<Widget> children;
   final ScrollController? controller;
+  final bool showBackButton;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -54,6 +56,17 @@ class TripContent extends StatelessWidget {
           controller: controller,
           padding: const EdgeInsets.all(WayhunterLayout.pagePadding),
           children: [
+            if (showBackButton) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton.filledTonal(
+                  tooltip: 'Back',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back),
+                ),
+              ),
+              const SizedBox(height: WayhunterLayout.small),
+            ],
             WayhunterHeader(title: title),
             for (final child in children) ...[
               const SizedBox(height: WayhunterLayout.medium),

@@ -3,6 +3,7 @@ import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_plan.dart';
 import 'package:wayhunter_mobile/features/traveller/planning/domain/trip_route_preview.dart';
+import 'package:wayhunter_mobile/shared/domain/models/coordinates.dart';
 
 class TripPlansApi {
   TripPlansApi(this._api, this._session)
@@ -82,6 +83,34 @@ class TripPlansApi {
   Future<TripPlan> get(String id) async =>
       _decode(await _request(ApiMethod.get, [_id(id)]), id);
 
+  Future<TripRoutePreview> previewAlternativeRoute(String tripId) async {
+    _checkOwner();
+
+    if (!canShowPrivateData) {
+      throw const ApiException(ApiError.unauthorized);
+    }
+
+    try {
+      final response = await _api.request(
+        ApiMethod.post,
+        ['api', 'mobile', 'trips', _id(tripId), 'hazards', 'alternative-route'],
+        requiresSession: true,
+        expectedSuccessStatus: 200,
+        timeout: const Duration(seconds: 60),
+      );
+
+      _checkOwner();
+
+      if (!canShowPrivateData) {
+        throw const ApiException(ApiError.unauthorized);
+      }
+
+      return TripRoutePreview.fromJson(response);
+    } finally {
+      _checkOwner();
+    }
+  }
+
   Future<TripRoutePreview> previewRoute(TripPlan plan) async {
     if (!TripRoutePreview.supportsStops(plan.stops)) {
       throw const ApiException(ApiError.rejected);
@@ -97,6 +126,34 @@ class TripPlansApi {
         'orderedStops': [
           for (final stop in orderedStops)
             {'latitude': stop.latitude!, 'longitude': stop.longitude!},
+        ],
+      },
+      expectedSuccessStatus: 200,
+    );
+    return TripRoutePreview.fromJson(result);
+  }
+
+  /// Previews an unsaved route with the same authenticated route endpoint.
+  /// The preview is read-only; trip stops reach SQL only through [create].
+  Future<TripRoutePreview> previewRouteForStops(
+    List<TripStopDraft> stops,
+  ) async {
+    if (stops.length < 2 ||
+        stops.length > 25 ||
+        stops.any(
+          (stop) =>
+              stop.latitude == null ||
+              !validCoordinates(stop.latitude, stop.longitude),
+        )) {
+      throw const ApiException(ApiError.rejected);
+    }
+    final result = await _request(
+      ApiMethod.post,
+      ['routes', 'preview'],
+      body: {
+        'orderedStops': [
+          for (final stop in stops)
+            {'latitude': stop.latitude, 'longitude': stop.longitude},
         ],
       },
       expectedSuccessStatus: 200,

@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -168,7 +169,7 @@ void main() {
         ..mock(profile: () => _json({..._profile(false), 'displayName': name}));
       await h.open(tester, viewport: const Size(320, 450));
 
-      expect(find.text('Hello, $name'), findsOneWidget);
+      expect(find.text('Hi, $name'), findsOneWidget);
       final viewport = find
           .descendant(
             of: find.byType(HomeScreen),
@@ -180,7 +181,7 @@ void main() {
       );
       expect(scroll.position.maxScrollExtent, greaterThan(0));
 
-      final navigation = find.byType(NavigationBar);
+      final navigation = find.byType(WayhunterAnimatedNavigationBar);
       final card = find.byType(WayhunterSurfaceCard).first;
       final lastContent = find.text('No active advertisements');
       await tester.drag(viewport, const Offset(0, -700));
@@ -215,7 +216,7 @@ void main() {
     final avatar = find.byWidgetPredicate(
       (widget) => widget is Image && widget.image == provider,
     );
-    expect(find.text('Hello, First visitor'), findsOneWidget);
+    expect(find.text('Hi, First visitor'), findsOneWidget);
     expect(find.text('first@example.invalid'), findsNothing);
     expect(avatar, findsOneWidget);
     expect(
@@ -241,7 +242,7 @@ void main() {
         ..mock(profile: () => _json({..._profile(false), 'avatarUrl': url}));
       await h.open(tester);
 
-      expect(find.text('Hello, First visitor'), findsOneWidget);
+      expect(find.text('Hi, First visitor'), findsOneWidget);
       expect(
         find.widgetWithIcon(CircleAvatar, Icons.person_outline),
         findsOneWidget,
@@ -264,7 +265,7 @@ void main() {
         tester.getSize(find.byType(WayhunterSurfaceCard).first).width,
         width,
       );
-      expect(find.text('Hello, First visitor'), findsOneWidget);
+      expect(find.text('Hi, First visitor'), findsOneWidget);
       expect(
         find.widgetWithIcon(CircleAvatar, Icons.person_outline),
         findsOneWidget,
@@ -273,7 +274,9 @@ void main() {
         await _tap(tester, label);
         expect(
           tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
+              .widget<WayhunterAnimatedNavigationBar>(
+                find.byType(WayhunterAnimatedNavigationBar),
+              )
               .selectedIndex,
           1,
         );
@@ -288,14 +291,16 @@ void main() {
     (tester) async {
       final h = _Harness()..mock();
       await h.open(tester);
-      expect(find.text('Hello, First visitor'), findsOneWidget);
+      expect(find.text('Hi, First visitor'), findsOneWidget);
       expect(find.byType(Image), findsOneWidget);
       expect(find.text('No active advertisements'), findsOneWidget);
       for (final label in ['Traveler', 'Location Hunter', 'Game']) {
         await _tap(tester, label);
         expect(
           tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
+              .widget<WayhunterAnimatedNavigationBar>(
+                find.byType(WayhunterAnimatedNavigationBar),
+              )
               .selectedIndex,
           1,
         );
@@ -319,18 +324,20 @@ void main() {
       final h = _Harness()..mock(ads: (_) => adsResponse);
       await h.open(tester);
 
-      expect(find.text('Hello, First visitor'), findsOneWidget);
+      expect(find.text('Hi, First visitor'), findsOneWidget);
       expect(find.text(fallback), findsOneWidget);
       for (final label in ['Traveler', 'Location Hunter', 'Game']) {
         await _tap(tester, label);
         expect(
           tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
+              .widget<WayhunterAnimatedNavigationBar>(
+                find.byType(WayhunterAnimatedNavigationBar),
+              )
               .selectedIndex,
           1,
         );
         await _tap(tester, 'Home');
-        expect(find.text('Hello, First visitor'), findsOneWidget);
+        expect(find.text('Hi, First visitor'), findsOneWidget);
       }
       expect(tester.takeException(), isNull);
       expect(tester.takeException(), isNull);
@@ -683,7 +690,7 @@ void main() {
     await tester.enterText(fields.last, 'SyntheticPassword42');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await _finishTransition(tester);
-    expect(find.text('Hello, Second visitor'), findsOneWidget);
+    expect(find.text('Hi, Second visitor'), findsOneWidget);
     expect(find.text('Synthetic Home banner'), findsNothing);
     await _tap(tester, 'Profile');
     expect(find.text('second@example.invalid'), findsOneWidget);

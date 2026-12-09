@@ -86,6 +86,31 @@ void main() {
       },
     );
 
+    test('emulator HTTP needs explicit debug development opt-in', () {
+      AppConfig config({
+        String environment = 'development',
+        bool debug = true,
+        bool requested = true,
+        bool release = false,
+        String url = 'http://10.0.2.2:5055',
+      }) => AppConfig.forBuild(
+        configuredEnvironment: environment,
+        configuredApiBaseUrl: url,
+        releaseBuild: release,
+        debugBuild: debug,
+        emulatorHttpRequested: requested,
+      );
+
+      expect(config().apiBaseUrl, Uri.parse('http://10.0.2.2:5055'));
+      expect(config().allowEmulatorHttp, isTrue);
+      expect(config(debug: false).apiBaseUrl, isNull);
+      expect(config(requested: false).apiBaseUrl, isNull);
+      expect(config(environment: 'staging').apiBaseUrl, isNull);
+      expect(config(release: true).apiBaseUrl, isNull);
+      expect(config(url: 'http://localhost:5055').apiBaseUrl, isNull);
+      expect(config(url: 'http://example.test:5055').apiBaseUrl, isNull);
+    });
+
     test(
       'release feature policy rejects requests but preserves debug opt-in',
       () {

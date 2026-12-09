@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -265,7 +266,7 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, 'Sign out');
       expect(find.byType(SettingsScreen), findsNothing);
-      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
       expect(h.store.value, isNull);
       expect(h.session.accessToken, isNull);
       expect(h.transport.requests.last.uri.path, '/api/mobile/auth/logout');
@@ -278,7 +279,7 @@ void main() {
       await tester.enterText(fields.last, 'SyntheticPass42');
       await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
       await tester.pumpAndSettle();
-      expect(find.text('Hello, Second visitor'), findsOneWidget);
+      expect(find.text('Hi, Second visitor'), findsOneWidget);
       await _settings(tester);
       await _tap(tester, 'Notification preferences');
       expect(

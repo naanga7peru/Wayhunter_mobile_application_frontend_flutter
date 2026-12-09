@@ -112,7 +112,7 @@ class _Harness {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Traveler').first);
+    await tester.tap(find.byKey(const ValueKey('home-module-traveler')));
     await tester.pumpAndSettle();
   }
 }
@@ -261,7 +261,7 @@ void main() {
         },
       );
       await h.openTraveller(tester);
-      expect(find.text('Create new trip'), findsOneWidget);
+      expect(find.text('Create New Trip'), findsOneWidget);
       expect(find.text('My Plans'), findsOneWidget);
       await _tap(tester, 'Suggested Trips');
       expect(find.text('Shared hill-country trip'), findsOneWidget);
@@ -288,7 +288,7 @@ void main() {
       expect(find.text('Suggested Trips'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Traveller'), findsOneWidget);
+      expect(find.text('Create New Trip'), findsOneWidget);
       expect(h.suggestedRequests.map((r) => r.uri.path), [
         _path,
         '$_path/$_tripId',
@@ -320,7 +320,7 @@ void main() {
       await tester.tap(create);
       await tester.pumpAndSettle();
 
-      expect(find.text('Trip information'), findsOneWidget);
+      expect(find.text('Create New Trip'), findsOneWidget);
       expect(
         tester
             .widgetList<TextFormField>(find.byType(TextFormField))

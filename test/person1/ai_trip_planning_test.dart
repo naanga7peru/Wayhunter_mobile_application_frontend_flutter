@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -118,7 +119,7 @@ class _Harness {
       ),
     );
     await tester.pumpAndSettle();
-    await _tap(tester, find.text('Traveler').first);
+    await _tap(tester, find.byKey(const ValueKey('home-module-traveler')));
   }
 
   Iterable<TransportRequest> get generations =>
@@ -204,7 +205,7 @@ void main() {
     expect(AppConfig.fromEnvironment().enableLiveAiTripGeneration, isFalse);
     final h = _Harness();
     await h.open(tester);
-    expect(find.text('Create new trip'), findsOneWidget);
+    expect(find.text('Create New Trip'), findsOneWidget);
     expect(find.text('My Plans'), findsOneWidget);
     expect(find.text('Suggested Trips'), findsOneWidget);
     await _tap(tester, _aiEntry);
@@ -299,11 +300,11 @@ void main() {
 
     await _tap(tester, find.text('Review and edit'));
     expect(find.byType(TripEditor), findsOneWidget);
-    expect(find.text('Trip information'), findsOneWidget);
+    expect(find.text('Create New Trip'), findsOneWidget);
     expect(find.text('Input destination'), findsOneWidget);
     await _enter(tester, 'Trip name', 'Edited draft');
-    await _tap(tester, find.text('Continue'));
-    expect(find.text('Search places'), findsOneWidget);
+    await _tap(tester, find.text('Next \u00B7 Build Route'));
+    expect(find.text('Search a place'), findsOneWidget);
     expect(find.text('Pick on map'), findsOneWidget);
     await _tap(tester, find.byTooltip('Edit Suggested Stop A'));
     await _enter(tester, 'Stop name', 'Edited stop');
@@ -536,7 +537,7 @@ void main() {
       await tester.pumpAndSettle();
       pending.complete(_json(200, _suggestion));
       await tester.pumpAndSettle();
-      expect(find.text('Traveller'), findsOneWidget);
+      expect(find.text('Create New Trip'), findsOneWidget);
       expect(find.text('Review AI suggestion'), findsNothing);
       expect(h.writes, isEmpty);
     },
@@ -564,7 +565,7 @@ void main() {
         }
         pending.complete(_json(200, _suggestion));
         await tester.pumpAndSettle();
-        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.byType(WayhunterAnimatedNavigationBar), findsNothing);
         expect(find.text('Review AI suggestion'), findsNothing);
         expect(h.generations, hasLength(1));
         expect(h.writes, isEmpty);

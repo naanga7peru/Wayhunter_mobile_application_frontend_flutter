@@ -15,6 +15,8 @@ abstract final class AppRoutes {
   static const wallet = 'wallet.home';
   static const myHunts = 'hunter.myHunts';
   static const myGames = 'games.myGames';
+  static const suggestedTrips = 'traveller.suggestedTrips';
+  static const suggestedTripDetails = 'traveller.suggestedTripDetails';
 
   static String moduleHome(ModuleId module) => switch (module) {
         ModuleId.traveler => traveller,

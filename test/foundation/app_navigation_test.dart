@@ -1,3 +1,4 @@
+import 'package:wayhunter_mobile/app/navigation/wayhunter_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wayhunter_mobile/app/router/app_routes.dart';
@@ -33,50 +34,88 @@ void main() {
     expect(AppRoutes.moduleHome(ModuleId.game), 'games.home');
   });
 
-  testWidgets('module and leaderboard handle startup without a selection', (
+  testWidgets('startup has compact navigation and all module choices', (
     tester,
   ) async {
     await tester.pumpWidget(const WayhunterApp());
-    await tester.tap(find.text('Modules'));
     await tester.pumpAndSettle();
-    expect(find.text('Choose a module'), findsOneWidget);
 
-    await tester.tap(find.text('Leaderboard'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Choose a module to view its leaderboard.'),
-      findsOneWidget,
+    final nav = tester.widget<WayhunterAnimatedNavigationBar>(
+      find.byType(WayhunterAnimatedNavigationBar),
     );
+
+    expect(nav.labels, ['Home', 'Profile']);
+    expect(nav.selectedIndex, 0);
+    expect(find.text('Leaderboard'), findsNothing);
+
+    for (final module in ['traveler', 'hunter', 'game']) {
+      final card = find.byKey(ValueKey('home-module-$module'));
+      expect(card, findsOneWidget);
+      expect(card.hitTestable(), findsOneWidget);
+    }
+
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('leaderboard follows all three Home module choices', (
     tester,
   ) async {
     await tester.pumpWidget(const WayhunterApp());
-    for (final (name, category) in [
-      ('Traveler', 'Traveller'),
-      ('Location Hunter', 'Hunter'),
-      ('Game', 'Game'),
+    await tester.pumpAndSettle();
+
+    for (final (module, category) in [
+      ('traveler', 'Traveller'),
+      ('hunter', 'Hunter'),
+      ('game', 'Game'),
     ]) {
-      await tester.tap(find.text(name).first);
+      final card = find.byKey(ValueKey('home-module-$module'));
+
+      await tester.ensureVisible(card);
+      expect(card.hitTestable(), findsOneWidget);
+      await tester.tap(card);
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        1,
+
+      final nav = tester.widget<WayhunterAnimatedNavigationBar>(
+        find.byType(WayhunterAnimatedNavigationBar),
       );
 
-      await tester.tap(find.text('Leaderboard'));
+      expect(nav.selectedIndex, 1);
+      expect(nav.labels, hasLength(4));
+
+      final leaderboard = find.descendant(
+        of: find.byType(WayhunterAnimatedNavigationBar),
+        matching: find.text('Leaderboard'),
+      );
+
+      expect(leaderboard.hitTestable(), findsOneWidget);
+      await tester.tap(leaderboard);
       await tester.pumpAndSettle();
+
       expect(find.text('$category rankings'), findsOneWidget);
       expect(find.text('Rankings unavailable'), findsOneWidget);
-      expect(find.byType(NavigationBar), findsOneWidget);
 
-      await tester.tap(find.text('Home'));
+      expect(
+        tester
+            .widget<WayhunterAnimatedNavigationBar>(
+              find.byType(WayhunterAnimatedNavigationBar),
+            )
+            .selectedIndex,
+        2,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(WayhunterAnimatedNavigationBar),
+          matching: find.text('Home'),
+        ),
+      );
+
       await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsOneWidget);
     }
   });
 
-  testWidgets('Home scroll position survives switching bottom tabs', (
+  testWidgets('compact Home modules remain accessible after switching tabs', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -84,31 +123,34 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const WayhunterApp());
-    final scrollView = find.descendant(
-      of: find.byType(HomeScreen),
-      matching: find.byType(SingleChildScrollView),
-    );
-    final scrollable = find.descendant(
-      of: scrollView,
-      matching: find.byType(Scrollable),
-    );
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Game'),
-      120,
-      scrollable: scrollable.first,
-    );
-    await tester.pumpAndSettle();
-    final before = tester.state<ScrollableState>(scrollable.first);
-    expect(before.position.pixels, greaterThan(0));
-
-    await tester.tap(find.text('Game').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
 
-    final after = tester.state<ScrollableState>(scrollable.first);
-    expect(after.position.pixels, greaterThan(0));
+    for (final module in ['traveler', 'hunter', 'game']) {
+      final card = find.byKey(ValueKey('home-module-$module'));
+      expect(card.hitTestable(), findsOneWidget);
+    }
+
+    await tester.tap(find.byKey(const ValueKey('home-module-game')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Game Zone'), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(WayhunterAnimatedNavigationBar),
+        matching: find.text('Home'),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    for (final module in ['traveler', 'hunter', 'game']) {
+      final card = find.byKey(ValueKey('home-module-$module'));
+      expect(card.hitTestable(), findsOneWidget);
+    }
+
     expect(tester.takeException(), isNull);
   });
 
@@ -118,20 +160,12 @@ void main() {
       await tester.pumpWidget(const WayhunterApp());
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
-      for (final name in ['Wallet', 'My Hunts', 'My Games']) {
-        await tester.tap(find.text(name));
-        await tester.pumpAndSettle();
-        expect(find.text(name), findsOneWidget);
-        expect(switch (name) {
-          'My Hunts' => find.text('Hunt history unavailable'),
-          'My Games' => find.text('Game history unavailable'),
-          _ => find.text('Wallet balance unavailable'),
-        }, findsOneWidget);
-
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-        expect(find.text('Development preview'), findsOneWidget);
-      }
+      await tester.tap(find.text('View Wallet'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wallet'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('My Profile'), findsOneWidget);
     },
   );
 
@@ -164,7 +198,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('This destination is unavailable.'), findsOneWidget);
         expect(tester.takeException(), isNull);
-        await tester.pageBack();
+        await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
       }
     },

@@ -77,10 +77,10 @@ void main() {
         await tester.pumpWidget(const preview.UiPreviewApp());
         await tester.pumpAndSettle();
         expect(find.byType(FoundationServices), findsNothing);
-        expect(find.text('Choose a module'), findsOneWidget);
+        expect(find.text('Choose your adventure'), findsOneWidget);
 
         await _tap(tester, 'Traveler');
-        await _tap(tester, 'Create new trip');
+        await _tap(tester, 'Create New Trip');
         expect(find.text('Unavailable in UI preview'), findsOneWidget);
         await _back(tester);
         await _tap(tester, 'Home');
@@ -154,6 +154,6 @@ void main() {
     await _tap(tester, 'Resend OTP');
     expect(find.text('Resend API not connected yet'), findsOneWidget);
     await _back(tester);
-    expect(find.text('Choose a module'), findsOneWidget);
+    expect(find.text('Choose your adventure'), findsOneWidget);
   });
 }

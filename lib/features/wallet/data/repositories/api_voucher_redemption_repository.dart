@@ -126,6 +126,67 @@ class ApiVoucherRedemptionRepository implements VoucherRedemptionRepository {
   }
 
   @override
+  Future<VoucherRedemptionRequestPage> listRequests({
+    int page = 1,
+    int pageSize = 20,
+    bool issuedOnly = false,
+  }) async {
+    _requireSession();
+    if (page < 1 || pageSize < 1 || pageSize > 50) {
+      throw ArgumentError('Invalid voucher request page.');
+    }
+    final dto = await _call(
+      ApiMethod.get,
+      _base,
+      query: {
+        'page': page.toString(),
+        'pageSize': pageSize.toString(),
+        'issuedOnly': issuedOnly.toString(),
+      },
+    );
+    _requireSession();
+    final owner = _field<String>(dto, 'ownerUserId');
+    if (owner != _boundSession.user?.id) throw _invalid;
+    final responsePage = _field<int>(dto, 'page');
+    final responsePageSize = _field<int>(dto, 'pageSize');
+    final totalCount = _field<int>(dto, 'totalCount');
+    final rawItems = _field<List<Object?>>(dto, 'items');
+    if (responsePage != page ||
+        responsePageSize != pageSize ||
+        totalCount < 0 ||
+        rawItems.length > pageSize ||
+        rawItems.length > totalCount) {
+      throw _invalid;
+    }
+    final items = rawItems
+        .map<VoucherRedemptionRequestSummary>((raw) {
+          if (raw is! Map<String, dynamic>) throw _invalid;
+          final id = _responseId(raw, 'requestId');
+          final cost = _field<int>(raw, 'costCoins');
+          if (cost < 0) throw _invalid;
+          return (
+            requestId: id,
+            costCoins: cost,
+            status: switch (_field<int>(raw, 'status')) {
+              1 => VoucherRequestStatus.pending,
+              2 => VoucherRequestStatus.approved,
+              3 => VoucherRequestStatus.rejected,
+              4 => VoucherRequestStatus.cancelled,
+              _ => throw _invalid,
+            },
+            requestedAtUtc: _time(_field<String>(raw, 'requestedAtUtc')),
+          );
+        })
+        .toList(growable: false);
+    return (
+      page: responsePage,
+      pageSize: responsePageSize,
+      totalCount: totalCount,
+      items: List<VoucherRedemptionRequestSummary>.unmodifiable(items),
+    );
+  }
+
+  @override
   Future<VoucherRedemptionRequest> cancel(
     String requestId,
     String reason,
@@ -250,12 +311,14 @@ class ApiVoucherRedemptionRepository implements VoucherRedemptionRepository {
     ApiMethod method,
     List<String> path, {
     Map<String, String>? body,
+    Map<String, String>? query,
   }) async {
     _requireSession();
     try {
       final response = await _api.request(
         method,
         path,
+        query: query,
         jsonBody: body,
         requiresSession: true,
         expectedSuccessStatus: 200,

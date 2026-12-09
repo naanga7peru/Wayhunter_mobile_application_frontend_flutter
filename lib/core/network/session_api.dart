@@ -22,11 +22,15 @@ class SessionApi {
     List<String> path, {
     Map<String, String>? query,
     Object? body,
+    List<int>? rawBody,
+    String? rawContentType,
     String? idempotencyKey,
     String? ifMatch,
     int? expectedSuccessStatus,
     void Function(int statusCode)? onSuccessStatus,
     Duration? timeout,
+    String? binaryResponseType,
+    int? maximumResponseBytes,
   }) async {
     if (!isCurrent) throw const ApiException(ApiError.unauthorized);
     try {
@@ -35,6 +39,8 @@ class SessionApi {
         path,
         query: query,
         jsonBody: body,
+        rawBody: rawBody,
+        rawContentType: rawContentType,
         idempotencyKey: idempotencyKey,
         ifMatch: ifMatch,
         requiresSession: true,
@@ -48,6 +54,8 @@ class SessionApi {
                 onSuccessStatus(status);
               },
         timeout: timeout,
+        binaryResponseType: binaryResponseType,
+        maximumResponseBytes: maximumResponseBytes,
       );
     } finally {
       if (!isCurrent) throw const ApiException(ApiError.unauthorized);

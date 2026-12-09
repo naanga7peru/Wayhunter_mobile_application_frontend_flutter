@@ -13,9 +13,13 @@ dependencies:
   flutter_secure_storage: 11.2.0
   qr_flutter: ^4.1.0
   geolocator: ^14.1.2
+  geocoding: ^5.0.1
   google_maps_flutter: ^2.19.0
   mapbox_maps_flutter: 3.36.0
   url_launcher: ^6.3.2
+  image_picker: ^1.2.4
+  camera: ^0.12.2
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +30,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/backgrounds/wayhunter_auth_home_bg.png
+    - assets/images/backgrounds/traveller-home-banner.png
+    - assets/images/backgrounds/hunter-home-banner.png
+    - assets/images/backgrounds/game-home-banner.png
+    - assets/images/branding/wayhunter_logo.png

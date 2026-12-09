@@ -33,7 +33,7 @@ void main() {
       final harness = _Harness();
       await harness.open(tester, enabled: false);
       await tester.pumpAndSettle();
-      expect(find.text('Hello, Legacy profile'), findsOneWidget);
+      expect(find.text('Hi, Legacy profile'), findsOneWidget);
       expect(find.text('Standalone banner'), findsOneWidget);
       expect(find.text('My profile'), findsOneWidget);
       expect(find.text('Notifications'), findsOneWidget);
@@ -59,7 +59,7 @@ void main() {
     await harness.open(tester);
     await tester.pumpAndSettle();
     for (final label in [
-      'Hello, First owner',
+      'Hi, First owner',
       'Projection bio',
       '2,450 spendable Coins',
       '100 reserved Coins',
@@ -115,7 +115,7 @@ void main() {
       final harness = _Harness();
       await harness.open(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Hello, First owner'), findsOneWidget);
+      expect(find.text('Hi, First owner'), findsOneWidget);
       expect(find.text('No dashboard summaries'), findsOneWidget);
       expect(find.text('Coins wallet'), findsNothing);
       expect(find.text('No active advertisements'), findsOneWidget);
@@ -163,14 +163,14 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Choose a module'), findsOneWidget);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.text('Choose your adventure'), findsOneWidget);
+      expect(find.byType(WayhunterAnimatedNavigationBar), findsOneWidget);
       harness.rebuild.value++;
       await tester.pump();
       expect(harness.homeRequests, hasLength(1));
       pending.complete(_json(_projection()));
       await tester.pumpAndSettle();
-      expect(find.text('Hello, First owner'), findsOneWidget);
+      expect(find.text('Hi, First owner'), findsOneWidget);
     },
   );
 
@@ -222,7 +222,7 @@ void main() {
       await harness.open(tester);
       await tester.pumpAndSettle();
       expect(find.text('Home dashboard access denied'), findsOneWidget);
-      expect(find.text('Hello, Second owner'), findsNothing);
+      expect(find.text('Hi, Second owner'), findsNothing);
       expect(find.text('Coins wallet'), findsNothing);
     },
   );
@@ -347,12 +347,12 @@ void main() {
       await tester.pumpAndSettle();
       pending.complete(_json([_ad('Late sponsor', 2)]));
       await tester.pumpAndSettle();
-      expect(find.text('Hello, Second owner'), findsOneWidget);
+      expect(find.text('Hi, Second owner'), findsOneWidget);
       expect(find.text('Sponsored trail'), findsNothing);
       expect(find.text('Late sponsor'), findsNothing);
       await harness.session.clear();
       await tester.pumpAndSettle();
-      expect(find.text('Hello, Second owner'), findsNothing);
+      expect(find.text('Hi, Second owner'), findsNothing);
       expect(find.text('No active sponsored places'), findsNothing);
     },
   );
@@ -372,15 +372,15 @@ void main() {
     expect(harness.homeRequests, hasLength(2));
     second.complete(_json(_projection(owner: _other)));
     await tester.pumpAndSettle();
-    expect(find.text('Hello, Second owner'), findsOneWidget);
+    expect(find.text('Hi, Second owner'), findsOneWidget);
     first.complete(_json(_projection(full: true)));
     await tester.pumpAndSettle();
-    expect(find.text('Hello, Second owner'), findsOneWidget);
-    expect(find.text('Hello, First owner'), findsNothing);
+    expect(find.text('Hi, Second owner'), findsOneWidget);
+    expect(find.text('Hi, First owner'), findsNothing);
     expect(find.text('Projection banner'), findsNothing);
     await harness.session.clear();
     await tester.pumpAndSettle();
-    expect(find.text('Hello, Second owner'), findsNothing);
+    expect(find.text('Hi, Second owner'), findsNothing);
   });
 
   testWidgets('projection and existing module actions fit on a 320 px screen', (
@@ -401,7 +401,7 @@ void main() {
     expect(harness.selections, ModuleId.values);
     await tester.ensureVisible(find.text('Sponsored trail'));
     expect(find.text('Sponsored trail').hitTestable(), findsOneWidget);
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(WayhunterAnimatedNavigationBar), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:wayhunter_mobile/core/auth/session_controller.dart';
 import 'package:wayhunter_mobile/core/network/api_client.dart';
-import 'package:wayhunter_mobile/core/widgets/wayhunter_page.dart';
 import 'package:wayhunter_mobile/features/auth/data/identity_api.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/views/otp_verification_screen.dart';
 import 'package:wayhunter_mobile/features/auth/presentation/views/password_recovery_screens.dart';
@@ -99,14 +98,12 @@ class _AuthFlowState extends State<AuthFlow> {
   void _recoverPassword() {
     Navigator.of(context).push(
       _page(
-        (forgotContext) => WayhunterPageScaffold(
-          appBar: AppBar(),
+        (forgotContext) => Scaffold(
           body: ForgotPasswordScreen(
             api: widget.api,
             onContinue: (email) => Navigator.of(forgotContext).pushReplacement(
               _page(
-                (resetContext) => WayhunterPageScaffold(
-                  appBar: AppBar(),
+                (resetContext) => Scaffold(
                   body: ResetPasswordScreen(
                     api: widget.api,
                     email: email,
